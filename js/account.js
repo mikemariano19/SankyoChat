@@ -729,6 +729,23 @@
     A.events.emit('users');
   };
 
+  /** My pixel character for the Office (js/avatar.js checks the values when drawing). Signed with the rest of my profile. */
+  A.updateOffice = async function (office) {
+    const u = A.users.get(A.me.id);
+    const clean = {};
+    for (const k of ['body', 'skin', 'hair', 'hairColor', 'outfit', 'shirt', 'face', 'extra']) {
+      const v = office && office[k];
+      if (typeof v === 'string' && /^[a-z0-9]{1,12}$/.test(v)) clean[k] = v;
+      else if (typeof v === 'number' && v >= 0 && v < 32) clean[k] = Math.floor(v);
+    }
+    const rec = Object.assign({}, u, { office: clean, updated: Date.now() });
+    ['_sign', '_ecdh', 'ecdhFp', 'sig'].forEach(k => delete rec[k]);
+    const signed = await signedUser(rec, A.me.priv.sign);
+    await S.writeJSON(`users/${u.id}.json`, signed);
+    A.users.set(u.id, await prepareUser(signed, u.id));
+    A.events.emit('users');
+  };
+
   /* ---- groups (teams) ----
    * Everyone belongs to one of two fixed groups (the two processes in the department). The list lives in
    * workspace.json (`teams: [{id, name}]`, signed by the super admin, who can rename them); people are stored by

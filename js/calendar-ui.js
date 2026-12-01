@@ -101,6 +101,8 @@
     }
     const jump = top => scroller.scrollTo({ top, behavior: 'instant' });
     const rowOf = day => { const c = grid.querySelector(`[data-day="${day}"]`); return c && c.parentElement; };
+    /** 'smooth' unless Windows' "Animation effects" is off (prefers-reduced-motion): then months and days jump. */
+    const glide = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
     /** Scroll so the month's first week is at the top. */
     function toMonth(ym, smooth) {
       const day = ym + '-01';
@@ -108,7 +110,7 @@
       const r = rowOf(day);
       if (!r) return;
       setView(ym);
-      if (smooth) scroller.scrollTo({ top: r.offsetTop, behavior: 'smooth' }); else jump(r.offsetTop);
+      if (smooth && glide() === 'smooth') scroller.scrollTo({ top: r.offsetTop, behavior: 'smooth' }); else jump(r.offsetTop);
     }
     function goMonth(n) { toMonth(addMonths(view + '-01', n).slice(0, 7), true); }
 
@@ -187,8 +189,8 @@
         const r = rowOf(next);
         if (r) {
           const top = r.offsetTop, bottom = top + r.offsetHeight;
-          if (top < scroller.scrollTop) scroller.scrollTo({ top, behavior: 'smooth' });
-          else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTo({ top: bottom - scroller.clientHeight, behavior: 'smooth' });
+          if (top < scroller.scrollTop) scroller.scrollTo({ top, behavior: glide() });
+          else if (bottom > scroller.scrollTop + scroller.clientHeight) scroller.scrollTo({ top: bottom - scroller.clientHeight, behavior: glide() });
         }
       } else show(next);
       const b = grid.querySelector(`[data-day="${next}"]`);

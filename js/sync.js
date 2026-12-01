@@ -37,7 +37,7 @@
   const groupMiss = new Map(); // group id → newest activity ts when we last found we weren't a member (re-checked on newer activity)
   const discovering = new Map();
   let readMap = {};
-  let mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0 };
+  let mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null };
   let running = false;
   let timer = 0;
 
@@ -1264,12 +1264,13 @@
         for (const [k, v] of Object.entries(cur.acks || {})) if (typeof v === 'number' && !(mine.acks[k] >= v)) mine.acks[k] = v;
         mergeNotif(cur);
         if ((cur.statusTs || 0) > mine.statusTs) { mine.statusText = cur.statusText || ''; mine.statusTs = cur.statusTs; }
+        mergeSeat(cur);
       }
       const cutoff = Date.now() - 14 * U.DAY_MS;
       for (const k of Object.keys(mine.lastPost)) if (mine.lastPost[k] < cutoff) delete mine.lastPost[k];
       for (const k of Object.keys(mine.notifSeen)) if (!(mine.notifSeen[k] >= Date.now() - 30 * U.DAY_MS)) delete mine.notifSeen[k];
       for (const k of Object.keys(mine.acks)) { const pn = U.parseMsgName(k + '.json'); if (!pn || pn.ts < Date.now() - Y.ANN_DAYS * U.DAY_MS) delete mine.acks[k]; }
-      const data = { v: 1, userId: uid, lastSeen: Date.now(), status: status || Y.myStatus(), statusText: mine.statusText, statusTs: mine.statusTs, lastPost: mine.lastPost, seen: mySeen(), acks: mine.acks, notifRead: mine.notifRead, notifSeen: mine.notifSeen, boardRead: mine.boardRead, calRead: mine.calRead };
+      const data = { v: 1, userId: uid, lastSeen: Date.now(), status: status || Y.myStatus(), statusText: mine.statusText, statusTs: mine.statusTs, lastPost: mine.lastPost, seen: mySeen(), acks: mine.acks, notifRead: mine.notifRead, notifSeen: mine.notifSeen, boardRead: mine.boardRead, calRead: mine.calRead, seat: mine.seat, walk: mine.walk };
       await S.writeJSON(`presence/${uid}.json`, data);
       Y.presence.set(uid, { data, mtime: 0 });
     } catch (e) { handleErr(e); } finally {
@@ -1290,6 +1291,42 @@
       for (const [k, v] of Object.entries(cur.notifSeen)) if (typeof v === 'number' && !(mine.notifSeen[k] >= v)) mine.notifSeen[k] = v;
     }
   }
+  /* ---- Office seat (js/office.js) ----
+   * My chosen chair rides on the presence heartbeat: seat = {id, since}. id null = no seat; since = when I picked
+   * (or left) it, so the newest choice wins between my own PCs and the earliest claim wins between people. */
+  const seatOk = s => !!s && typeof s === 'object' && (s.id === null || (typeof s.id === 'string' && /^[A-Za-z0-9-]{1,8}$/.test(s.id))) && typeof s.since === 'number';
+  function mergeSeat(cur) { if (seatOk(cur.seat) && cur.seat.since > mine.seat.since) mine.seat = { id: cur.seat.id, since: cur.seat.since }; }
+  Y.mySeat = () => mine.seat;
+  Y.setSeat = function (id) {
+    mine.seat = { id: id || null, since: Date.now() };
+    heartbeat();
+    Y.events.emit('presence');
+  };
+  /** Someone's seat claim from their presence file, or null. */
+  Y.seatOf = function (uid) {
+    if (A.me && uid === me()) return mine.seat.id ? mine.seat : null;
+    const p = Y.presence.get(uid);
+    const s = p && p.data && p.data.seat;
+    return seatOk(s) && s.id ? s : null;
+  };
+  /* Walking around the Office (Shift + arrow keys): where I'm standing, {x, y, ts} in floor units, or null when
+   * I'm at my desk. Shared on the heartbeat, written once I stop moving (not on every step). */
+  const walkOk = w => !!w && typeof w === 'object' && Number.isFinite(w.x) && Number.isFinite(w.y) && typeof w.ts === 'number';
+  let walkTimer = 0;
+  Y.setWalk = function (pos) {
+    mine.walk = pos ? { x: Math.round(pos.x), y: Math.round(pos.y), ts: Date.now() } : null;
+    clearTimeout(walkTimer);
+    walkTimer = setTimeout(() => heartbeat(), pos ? 700 : 0);
+  };
+  /** Where someone is standing (null = at their desk, or not walking for 30 minutes). */
+  Y.walkOf = function (uid) {
+    if (A.me && uid === me()) return mine.walk;
+    const p = Y.presence.get(uid);
+    const w = p && p.data && p.data.walk;
+    return walkOk(w) && Date.now() - w.ts < 30 * 60000 ? w : null;
+  };
+  /** When this person was last signed in (0 = never seen). */
+  Y.lastSeenOf = uid => (A.me && uid === me() ? Date.now() : ((Y.presence.get(uid) || {}).data || {}).lastSeen || 0);
   Y.notifRead = () => mine.notifRead;
   /** Project board notifications have their own read-state (js/board.js), separate from chat's. */
   Y.boardRead = () => mine.boardRead;
@@ -1498,7 +1535,7 @@
     Y.startedAt = Date.now();
     Y.connected = true;
     readMap = U.ls.get(readKeyName(), {});
-    mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0 };
+    mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null };
     Y.announcements.clear(); badAnn.clear(); annHint = 0;
     prefs = emptyPrefs(); prefsTs = 0; prefsMtime = 0; prefsQueue = Promise.resolve();
     try { await loadPrefs(); } catch (e) { console.warn('prefs', e); }
@@ -1511,6 +1548,7 @@
       mine.statusTs = cur.statusTs || 0;
       for (const [k, v] of Object.entries(cur.acks || {})) if (typeof v === 'number') mine.acks[k] = v;
       mergeNotif(cur);
+      mergeSeat(cur);
     }
     try { await A.refreshAdminLog(); } catch (e) { console.warn(e); }
     try { await Y.refreshAnnouncements(); } catch (e) { console.warn(e); }

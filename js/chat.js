@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const SC = root.SC;
-  const U = SC.util, A = SC.account, Y = SC.sync, UI = SC.ui, C = SC.crypto, S = SC.store, N = SC.notify, B = SC.board, BV = SC.boardView, K = SC.calendar, KV = SC.calendarView;
+  const U = SC.util, A = SC.account, Y = SC.sync, UI = SC.ui, C = SC.crypto, S = SC.store, N = SC.notify, B = SC.board, BV = SC.boardView, K = SC.calendar, KV = SC.calendarView, OFV = SC.office;
   const h = UI.h, icon = UI.icon;
   /** @namespace SC.chat */
   const Chat = {};
@@ -66,6 +66,12 @@
   const isBoard = () => typeof st.openId === 'string' && st.openId.startsWith(BOARD);
   const openBoardId = () => (isBoard() ? st.openId.slice(BOARD.length) : '');
   const openTeamId = () => (isTeam() ? st.openId.slice(TEAM.length) : '');
+  /** The Office (js/office.js): the #office channel shown beside a pixel-art floor. '@office' opens it (and makes the
+   *  channel the first time, for someone allowed to create channels). */
+  const OFFICE = '@office';
+  const isOfficeChan = ch => !!ch && ch.kind === 'public' && Y.info(ch).name === 'office' && !Y.info(ch).archived;
+  const officeChan = () => Array.from(Y.chans.values()).find(isOfficeChan) || null;
+  const isOffice = () => isOfficeChan(Y.chans.get(st.openId));
   const cur = () => Y.chans.get(st.openId);
   /** How many of these people are online right now. */
   const onlineCount = ids => ids.filter(id => Y.presenceOf(id).state === 'online').length;
@@ -86,41 +92,95 @@
     if (d.has('banners')) renderBanners();
     if (d.has('composer')) buildComposer();
     if (d.has('msgs')) { renderMessages(); renderPins(); }
+    if (d.has('office') && isOffice()) OFV.update();
   }
-  const chName = ch => (ch.kind === 'public' || Y.isPrivateChannel(ch) ? '#' : '') + Y.info(ch).name;
+  /** The #office channel is shown as #workspace chat (its stored name stays 'office': channel names have no spaces). */
+  const shownName = (ch, info) => (isOfficeChan(ch) ? 'workspace chat' : (info || Y.info(ch)).name);
+  const OFFICE_ABOUT = 'Everyone’s room. Messages show as speech bubbles on the floor.';
+  /** Workspace Chat always shows its own description (older copies of the channel were made saying “The Office”). */
+  const shownAbout = (ch, info) => (isOfficeChan(ch) ? OFFICE_ABOUT : (info || Y.info(ch)).description);
+  const chName = ch => (ch.kind === 'public' || Y.isPrivateChannel(ch) ? '#' : '') + shownName(ch);
+  /** Words only screen readers hear (part of a control's name, next to a visual-only tag or count). */
+  const srOnly = text => h('span', { class: 'sr-only' }, text);
+
+  /* ================= narrow window: collapsible sidebar ================= */
+
+  // At 600px and below (a narrow window, or a high browser zoom) the sidebar collapses and the header's menu button opens it.
+  const narrowMq = typeof matchMedia === 'function' ? matchMedia('(max-width: 600px)') : null;
+  const sideOpen = () => !!el.root && el.root.classList.contains('side-open');
+  function setSide(open) {
+    if (!el.root) return;
+    el.root.classList.toggle('side-open', !!open);
+    syncSide();
+  }
+  /** Narrow: a closed sidebar is 0px wide but its buttons would still take focus, and an open one is a drawer over the
+   *  conversation, so whichever is covered goes inert. Keeps the menu button's state right. */
+  function syncSide() {
+    if (!el.side) return;
+    const open = sideOpen();
+    const narrow = !!(narrowMq && narrowMq.matches);
+    el.side.inert = narrow && !open;
+    el.conv.inert = narrow && open;
+    if (el.head) el.head.querySelectorAll('.menu-toggle').forEach(b => b.setAttribute('aria-expanded', String(open)));
+  }
+  /** Close the drawer and put focus back on the menu button that opened it. */
+  function closeSideToToggle() {
+    setSide(false);
+    const b = el.head && el.head.querySelector('.menu-toggle');
+    if (b) b.focus();
+  }
+  function toggleSide() {
+    const open = !sideOpen();
+    setSide(open);
+    if (open) { const f = el.side.querySelector('.side-item.active') || el.side.querySelector('button'); if (f) f.focus(); }
+  }
 
   /* ================= mount ================= */
 
   Chat.mount = function () {
     el = {};
-    el.side = h('aside', { class: 'sidebar', 'aria-label': 'Channels and direct messages' });
+    el.side = h('aside', { class: 'sidebar', id: 'sc-sidebar', 'aria-label': 'Channels and direct messages' });
     el.banners = h('div', { class: 'banners' });
     el.head = h('header', { class: 'conv-head' });
     el.keyNotice = h('div');
     el.pins = h('div');
-    el.msgs = h('div', { class: 'msgs', role: 'region', 'aria-label': 'Messages', tabindex: '-1' });
+    el.msgs = h('div', { class: 'msgs', role: 'region', 'aria-label': 'Messages. Up and down arrows move between messages', tabindex: '-1' });
     el.composerWrap = h('div', { class: 'composer-wrap' });
-    el.conv = h('main', { class: 'conv' }, el.banners, el.head, el.keyNotice, el.pins, el.msgs, el.composerWrap);
+    // screen readers hear new messages in the open conversation here (the list itself is rebuilt, so it can't be the live region)
+    el.announcer = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
+    el.office = h('section', { class: 'office', 'aria-label': 'Workspace Chat floor', hidden: true });
+    el.officeNote = h('p', { class: 'office-note', hidden: true }, 'Bubbles show the first 40 characters for 8 seconds. The full message stays here.');
+    el.conv = h('main', { class: 'conv' }, el.banners, el.head, el.office, el.keyNotice, el.pins, el.msgs, el.composerWrap, el.officeNote, el.announcer);
     el.root = h('div', { class: 'chat' }, el.side, el.conv);
     UI.mount(el.root);
 
     el.msgs.addEventListener('click', onMsgClick);
     el.msgs.addEventListener('mouseover', placeTools);
     el.msgs.addEventListener('focusin', placeTools);
+    el.msgs.addEventListener('focusin', onMsgFocusIn);
+    el.msgs.addEventListener('focusout', onMsgFocusOut);
+    el.msgs.addEventListener('keydown', onMsgKey);
     el.msgs.addEventListener('scroll', onScroll, { passive: true });
     el.side.addEventListener('click', onSideClick);
+    // narrow-window drawer: the backdrop (.chat::after, so the click lands on the root itself) and Escape close it
+    el.root.addEventListener('click', e => { if (e.target === el.root && sideOpen()) closeSideToToggle(); });
+    el.side.addEventListener('keydown', e => {
+      if (e.key !== 'Escape' || !sideOpen() || !(narrowMq && narrowMq.matches)) return;
+      e.stopPropagation(); e.preventDefault(); // one Escape closes one thing: an open menu first, then the drawer
+      if (!UI.closeTop()) closeSideToToggle();
+    });
     el.side.addEventListener('contextmenu', onSideContext);
     setupDrop();
 
     unsub = [
-      Y.events.on('messages', ch => { if (ch.id === st.openId) schedule('msgs'); schedule('side'); }),
+      Y.events.on('messages', ch => { if (ch.id === st.openId) { schedule('msgs'); if (isOffice()) OFV.onMessages(ch); } schedule('side'); }),
       Y.events.on('channels', () => schedule('side')),
       Y.events.on('group', ch => { if (ch.id === st.openId) schedule('head', 'composer'); }),
       Y.events.on('groupGone', ch => {
         UI.toast(`You were removed from ${Y.info(ch).name}.`);
         if (ch.id === st.openId) { UI.closeAll(); Chat.open(Y.chans.has('general') ? 'general' : Array.from(Y.chans.keys())[0]); }
       }),
-      Y.events.on('presence', changed => { schedule('side', 'head'); if (seenSig(cur()) !== st.seenSig || (isAnn() && changed && canAnnounce()) || (isTeam() && changed)) schedule('msgs'); }),
+      Y.events.on('presence', changed => { schedule('side', 'head'); if (isOffice()) schedule('office');if (seenSig(cur()) !== st.seenSig || (isAnn() && changed && canAnnounce()) || (isTeam() && changed)) schedule('msgs'); }),
       N.events.on('change', () => { schedule('side'); if (st.inbox) st.inbox.draw(); }),
       N.events.on('open', () => notificationsDialog()),
       Y.events.on('connection', () => schedule('side', 'banners')),
@@ -134,10 +194,14 @@
       Y.events.on('inbox', () => schedule('side')),
       Y.events.on('announcements', () => { schedule('side'); if (isAnn()) schedule('msgs'); showPendingAnnouncement(); }),
       A.events.on('workspace', () => { noteRoleChange(); leaveHiddenBoard(); schedule('side', 'head', 'composer', 'msgs', 'banners'); if (A.isRemoved(meId())) SC.app.lock('Your account was removed by the admin.'); else askTeamIfNeeded(); }),
-      A.events.on('users', () => { schedule('side', 'head', 'msgs', 'banners'); askTeamIfNeeded(); }),
+      A.events.on('users', () => { schedule('side', 'head', 'msgs', 'banners', 'office'); askTeamIfNeeded(); }),
       A.events.on('wsTampered', () => { st.banners.wsTampered = true; schedule('banners'); }),
       SC.backup.onChange(() => schedule('banners')),
     ];
+    if (narrowMq) { narrowMq.addEventListener('change', syncSide); unsub.push(() => narrowMq.removeEventListener('change', syncSide)); }
+    document.addEventListener('selectionchange', onSelectionChange);
+    unsub.push(() => document.removeEventListener('selectionchange', onSelectionChange));
+    syncSide();
     const last = U.ls.get('lastOpen.' + A.ws.id);
     const teamOk = typeof last === 'string' && last.startsWith(TEAM) && A.teamList().some(t => TEAM + t.id === last);
     const annOk = isAnnKey(last) && annFeeds().includes(last.slice(ANN.length + 1));
@@ -157,6 +221,7 @@
   };
 
   Chat.unmount = function () {
+    clearHold();
     unsub.forEach(f => f());
     unsub = [];
     blobUrls.forEach(u => URL.revokeObjectURL(u));
@@ -166,6 +231,7 @@
     thumbLoading.clear();
     Array.from(viewers).forEach(close => close());
     KV.close();
+    OFV.unmount();
     st.unmounting = true; // closing an announcement pop-up here (sign-out) shouldn't count as reading it
     try { UI.closeAll(); } finally { st.unmounting = false; }
     el = {};
@@ -181,6 +247,7 @@
 
   /** Open a channel or conversation. */
   Chat.open = async function (id, opts = {}) {
+    if (id === OFFICE) return openOffice();
     if (isAnnKey(id)) return openAnnouncements(id.length > ANN.length ? id.slice(ANN.length + 1) : '');
     if (typeof id === 'string' && id.startsWith(TEAM)) return openTeam(id.slice(TEAM.length));
     if (typeof id === 'string' && id.startsWith(BOARD)) return openBoard(id.slice(BOARD.length));
@@ -194,7 +261,7 @@
     st.editingId = null;
     st.firstRender = true;
     st.revealed = new Set();
-    el.root.classList.remove('side-open');
+    setSide(false);
     UI.closePopover();
     renderSidebar(); renderHeader(); renderKeyNotice(); buildComposer(); renderMessages(); renderPins();
     if (!opts.noFocus && el.ta) el.ta.focus();
@@ -218,7 +285,7 @@
     const focusKey = document.activeElement && el.side.contains(document.activeElement) ? document.activeElement.dataset.key : null;
     const all = Array.from(Y.chans.values());
     // channels: public ones plus the private channels I've been invited to
-    const pub = all.filter(c => (c.kind === 'public' && !Y.info(c).archived) || (Y.isPrivateChannel(c) && c.groupName)).sort((a, b) => Y.info(a).name.localeCompare(Y.info(b).name));
+    const pub = all.filter(c => !isOfficeChan(c) && ((c.kind === 'public' && !Y.info(c).archived) || (Y.isPrivateChannel(c) && c.groupName))).sort((a, b) => Y.info(a).name.localeCompare(Y.info(b).name));
     const groups = all.filter(c => c.kind === 'group' && c.groupName && !Y.isPrivateChannel(c)).sort((a, b) => Y.info(a).name.localeCompare(Y.info(b).name));
     // direct messages (and unnamed group messages): pinned first, archived ones in their own fold, deleted ones gone until a new message
     const byName = (a, b) => Y.info(a).name.localeCompare(Y.info(b).name);
@@ -263,11 +330,13 @@
       const members = A.teamMembers(t.id);
       const waiting = A.teamPendingForMe().filter(u => A.teamRequest(u.id) === t.id).length;
       const mine = A.teamOf(meId()) === t.id;
-      return h('button', { class: 'side-item team-item' + (active ? ' active' : ''), 'data-open': tid, 'data-key': 'ch:' + tid, 'aria-current': active ? 'page' : null,
-        'aria-label': `${t.name}, ${members.length} ${members.length === 1 ? 'member' : 'members'}` + (mine ? ', your group' : '') + (waiting ? `, ${waiting} waiting for acceptance` : '') },
-      icon('users'), h('span', { class: 'lbl' }, t.name), mine ? h('span', { class: 'you-tag' }, 'You') : null,
-      waiting ? h('span', { class: 'wait-dot', title: `${waiting} waiting for acceptance` }) : null,
-      h('span', { class: 'cnt' }, String(members.length)));
+      // the name comes from what's on screen plus hidden words, so voice control ("click PICKUP GROUP") and screen readers agree
+      const nMembers = `${members.length} ${members.length === 1 ? 'member' : 'members'}`;
+      return h('button', { class: 'side-item team-item' + (active ? ' active' : ''), 'data-open': tid, 'data-key': 'ch:' + tid, 'aria-current': active ? 'page' : null },
+      icon('users'), h('span', { class: 'lbl' }, t.name),
+      mine ? h('span', { class: 'you-tag', title: 'Your group', 'aria-hidden': 'true' }, 'You') : null, mine ? srOnly(', your group') : null,
+      waiting ? h('span', { class: 'wait-dot', title: `${waiting} waiting for acceptance` }) : null, waiting ? srOnly(`, ${waiting} waiting for acceptance`) : null,
+      h('span', { class: 'cnt', title: nMembers }, srOnly(', '), String(members.length), srOnly(members.length === 1 ? ' member' : ' members')));
     });
     // Project boards: one per group (PICKUP / INPUT); the super admin sees every group's
     const boardRows = B.boards().map(t => {
@@ -275,16 +344,17 @@
       const active = st.openId === bid;
       const open = B.openCount(t.id), mineN = B.mineCount(t.id);
       const mine = A.teamOf(meId()) === t.id;
-      return h('button', { class: 'side-item team-item board-item' + (active ? ' active' : ''), 'data-open': bid, 'data-key': 'ch:' + bid, 'aria-current': active ? 'page' : null,
-        'aria-label': `${t.name} project board, ${open} open ${open === 1 ? 'project' : 'projects'}` + (mineN ? `, ${mineN} assigned to you` : '') },
-      icon('board'), h('span', { class: 'lbl' }, t.name), mine ? h('span', { class: 'you-tag' }, 'You') : null,
-      mineN ? h('span', { class: 'wait-dot board-mine-dot', title: `${mineN} open ${mineN === 1 ? 'project' : 'projects'} assigned to you` }) : null,
-      h('span', { class: 'cnt', title: `${open} open ${open === 1 ? 'project' : 'projects'}` }, String(open)));
+      const nOpen = `${open} open ${open === 1 ? 'project' : 'projects'}`;
+      return h('button', { class: 'side-item team-item board-item' + (active ? ' active' : ''), 'data-open': bid, 'data-key': 'ch:' + bid, 'aria-current': active ? 'page' : null },
+      icon('board'), h('span', { class: 'lbl' }, t.name, srOnly(' project board')),
+      mine ? h('span', { class: 'you-tag', title: 'Your group', 'aria-hidden': 'true' }, 'You') : null, mine ? srOnly(', your group') : null,
+      mineN ? h('span', { class: 'wait-dot board-mine-dot', title: `${mineN} open ${mineN === 1 ? 'project' : 'projects'} assigned to you` }) : null, mineN ? srOnly(`, ${mineN} assigned to you`) : null,
+      h('span', { class: 'cnt', title: nOpen }, srOnly(', '), String(open), srOnly(open === 1 ? ' open project' : ' open projects')));
     });
     UI.set(el.side,
       h('div', { class: 'side-head' },
         h('div', { class: 'side-title' },
-          h('h1', null, A.ws.name),
+          h('h1', { title: A.ws.name }, A.ws.name),
           h('button', { class: 'icon-btn bell-btn' + (notifCount ? ' has' : ''), 'data-act': 'notifications', 'data-key': 'bell',
             'aria-label': 'Notifications' + (notifCount ? `, ${notifCount} unread` : '') + (quiet ? ', do not disturb is on' : ''), title: quiet ? 'Notifications (do not disturb is on)' : 'Notifications' },
           icon(quiet ? 'bellOff' : 'bell'), notifCount ? h('span', { class: 'badge red bell-badge' }, notifCount > 99 ? '99+' : String(notifCount)) : null),
@@ -298,6 +368,7 @@
         h('div', { class: 'conn' }, UI.dot(Y.connected ? 'online' : 'offline'), Y.connected ? 'Shared drive connected' : 'Not connected to the shared drive')),
       h('button', { class: 'jump', 'data-act': 'jump', 'data-key': 'jump' }, icon('search'), 'Search or jump to…', h('kbd', null, 'Ctrl K')),
       h('nav', { class: 'side-scroll' },
+        officeItem(),
         annFeeds().map(f => {
           const n = feedPending(f).length;
           const active = isAnn() && annFeed() === f;
@@ -333,6 +404,51 @@
     if (focusKey) { const f = el.side.querySelector(`[data-key="${CSS.escape(focusKey)}"]`); if (f) f.focus(); }
     const n = Y.totalUnread() + notifCount + boardCount + calCount;
     document.title = (n ? `(${n}) ` : '') + A.ws.name;
+  }
+
+  /** Sidebar → Office: the whole workspace's room, at the top. */
+  function officeItem() {
+    const ch = officeChan();
+    const active = isOffice();
+    const n = ch && !active ? ch.unread : 0;
+    const here = A.activeUsers().filter(u => Y.seatOf(u.id) && Y.presenceOf(u.id).state !== 'offline').length;
+    return h('button', { class: 'side-item office-side' + (active ? ' active' : '') + (n ? ' unread' : ''), 'data-open': OFFICE, 'data-key': 'ch:' + OFFICE,
+      'aria-current': active ? 'page' : null },
+    icon('office'), h('span', { class: 'lbl' }, 'Workspace Chat'),
+    here ? h('span', { class: 'cnt', title: `${here} at their desk now` }, srOnly(', '), String(here), srOnly(' at their desk')) : null,
+    n ? h('span', { class: 'badge' + (ch.mentions ? ' red' : '') }, String(ch.mentions || n)) : null, n ? srOnly(`, ${n} unread`) : null);
+  }
+
+  /** Open the Office. The #office channel is made the first time by someone who may create channels. */
+  async function openOffice() {
+    let ch = officeChan();
+    if (!ch && A.can('ch.create')) {
+      try { ch = await Y.createChannel({ name: 'office', description: OFFICE_ABOUT }); }
+      catch (e) { UI.toast(e.message, 'error'); return; }
+    }
+    if (!ch) { UI.toast('Workspace Chat isn’t set up yet. An admin opens it once to set it up.'); return; }
+    return Chat.open(ch.id);
+  }
+
+  /** Office mode on or off: the floor takes the left of the main pane, the #office chat becomes the panel on the right. */
+  function syncOffice() {
+    const on = isOffice();
+    el.conv.classList.toggle('office-mode', on);
+    el.office.hidden = !on;
+    el.officeNote.hidden = !on;
+    if (!on) { if (OFV.mounted()) OFV.unmount(); return; }
+    if (OFV.mounted()) return;
+    OFV.mount(el.office, {
+      profile: id => profileDialog(id),
+      openDM: id => Chat.openUser(id),
+      jump: m => { const ch = cur(); if (ch && m && !m.local) jumpTo(ch, m.id); },
+    });
+    OFV.onMessages(cur());
+    // first visit: make a character, then pick a seat
+    if (!OFV.hasAvatar() && !st.officeAsked) {
+      st.officeAsked = true;
+      setTimeout(() => { if (isOffice()) OFV.avatarDialog({ first: true }).then(() => { if (isOffice() && !OFV.mySeat()) OFV.startPicking(); }); }, 300);
+    }
   }
 
   function onSideClick(e) {
@@ -399,8 +515,18 @@
 
   /* ================= header & banners ================= */
 
+  /** The header is rebuilt on presence changes every few seconds: put keyboard focus back on the same button. */
   function renderHeader() {
-    const menuBtn = h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Show sidebar', onclick: () => el.root.classList.toggle('side-open') }, icon('menu'));
+    const a = document.activeElement;
+    const was = el.head && a && el.head.contains(a) ? controlKey(a) : null;
+    renderHeaderInner();
+    if (was && (!document.activeElement || document.activeElement === document.body)) {
+      const b = Array.from(el.head.querySelectorAll(FOCUSABLE)).find(x => controlKey(x) === was);
+      if (b) b.focus({ preventScroll: true });
+    }
+  }
+  function renderHeaderInner() {
+    const menuBtn = h('button', { class: 'icon-btn menu-toggle', 'aria-label': 'Sidebar', 'aria-expanded': String(sideOpen()), 'aria-controls': 'sc-sidebar', onclick: toggleSide }, icon('menu'));
     if (isAnn()) {
       const f = annFeed();
       UI.set(el.head, menuBtn, h('span', { class: 'avatar ann-avatar', style: { width: '34px', height: '34px' } }, icon('megaphone')),
@@ -427,6 +553,21 @@
     const ch = cur();
     if (!ch) { UI.set(el.head); return; }
     const info = Y.info(ch);
+    if (isOffice()) {
+      const here = A.activeUsers().filter(u => Y.seatOf(u.id) && Y.presenceOf(u.id).state !== 'offline').length;
+      const zoom = OFV.zoomMode();
+      const zb = (mode, label, title) => h('button', { type: 'button', 'aria-pressed': String(zoom === mode), title, onclick: () => { OFV.setZoom(mode); renderHeader(); } }, label);
+      UI.set(el.head, menuBtn, h('span', { class: 'avatar ann-avatar', style: { width: '34px', height: '34px' } }, icon('office')),
+        h('div', { class: 'two' }, h('div', { class: 'title' }, h('span', { class: 'nm' }, 'Workspace Chat'), Y.isMuted(ch.id) ? icon('bellOff') : null),
+          h('div', { class: 'sub' }, `#workspace chat · Public room · ${here} here now`)),
+        h('div', { class: 'tools' },
+          h('div', { class: 'of-zoom', role: 'group', 'aria-label': 'Zoom' }, zb('zoom', 'Zoom', 'Bigger: see what everyone looks like, scroll to move around'), zb('fit', 'Fit', 'Whole office on screen')),
+          h('button', { class: 'btn btn-sm', onclick: () => OFV.startPicking() }, OFV.mySeat() ? 'Change seat' : 'Pick a seat'),
+          h('button', { class: 'btn btn-sm', onclick: () => OFV.avatarDialog().then(ok => { if (ok && !OFV.mySeat()) OFV.startPicking(); }) }, icon('status'), 'Edit my avatar'),
+          h('button', { class: 'e2e plain', title: 'Anyone in the workspace can read #workspace chat. Click to learn more.', onclick: () => privacyDialog('public') }, 'Not encrypted'),
+          h('button', { class: 'icon-btn', 'aria-label': 'Search messages', title: 'Search', onclick: () => searchDialog(ch.id) }, icon('search'))));
+      return;
+    }
     const searchBtn = h('button', { class: 'icon-btn', 'aria-label': 'Search messages', title: 'Search', onclick: () => searchDialog(ch.id) }, icon('search'));
     const infoBtn = h('button', { class: 'icon-btn', 'aria-label': 'Details', title: 'Details', onclick: () => channelInfoDialog(ch) }, icon('info'));
     if (ch.kind === 'public') {
@@ -570,15 +711,15 @@
 
   function intro(ch, info) {
     if (ch.kind === 'public') {
-      return h('div', { class: 'intro' }, h('h3', null, '#' + info.name),
-        h('p', null, `This is the start of #${info.name}.` + (info.description ? ' ' + info.description : '')));
+      return h('div', { class: 'intro' }, h('h2', null, '#' + shownName(ch, info)),
+        h('p', null, `This is the start of #${shownName(ch, info)}.` + (shownAbout(ch, info) ? ' ' + shownAbout(ch, info) : '')));
     }
     if (Y.isPrivateChannel(ch)) {
-      return h('div', { class: 'intro' }, h('h3', null, icon('lock', 'title-lock'), '#' + info.name),
+      return h('div', { class: 'intro' }, h('h2', null, icon('lock', 'title-lock'), '#' + info.name),
         h('p', null, `This is the start of the private channel #${info.name}.` + (info.description ? ' ' + info.description.replace(/([^.!?])$/, '$1.') : '') +
           ' Only invited people can see it, and messages are end-to-end encrypted. History is kept, like any channel.'));
     }
-    return h('div', { class: 'intro' }, h('h3', null, info.name),
+    return h('div', { class: 'intro' }, h('h2', null, info.name),
       h('p', null, 'Messages here are end-to-end encrypted: only the people in this conversation can read them. Each message is deleted 7 days after it was sent.'));
   }
 
@@ -811,6 +952,7 @@
   }
 
   function renderMessages() {
+    if (el.conv) syncOffice();
     if (el.msgs) el.msgs.classList.toggle('board-mode', isBoard());
     if (isBoard()) return BV.render(el.msgs, openBoardId());
     if (isAnn()) return renderAnnouncements();
@@ -818,6 +960,13 @@
     const ch = cur();
     if (!ch || !el.msgs) return;
     const box = el.msgs;
+    // Rebuilding the list would wipe text someone is selecting (to copy it): wait until they're done, at most HOLD_MAX.
+    if (!st.firstRender && !st.scrollTo && selectingInMsgs()) {
+      if (!st.heldSince) { st.heldSince = Date.now(); st.holdTimer = setTimeout(() => schedule('msgs'), HOLD_MAX + 50); }
+      if (Date.now() - st.heldSince < HOLD_MAX) return;
+    }
+    clearHold();
+    const focusWas = msgFocus();
     const atBottom = st.stick || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     const fromBottom = box.scrollHeight - box.scrollTop;
     const keepTop = box.scrollTop;
@@ -863,11 +1012,83 @@
     } else if (atBottom) box.scrollTop = box.scrollHeight;
     else box.scrollTop = keepTop;
     st.stick = false;
+    setupRoving(box);
+    restoreMsgFocus(focusWas);
     if (st.editingId) {
       const ta = box.querySelector('.msg-edit textarea');
       if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
     }
     maybeMarkRead();
+  }
+
+  /* ---- keeping focus and text selection across a rebuild of the message list ---- */
+  const HOLD_MAX = 20000;
+  const FOCUSABLE = 'button, a[href], input, textarea, select, [tabindex]:not([tabindex="-1"])';
+  const controlKey = b => b.getAttribute('aria-label') || b.textContent.trim();
+  function selectingInMsgs() {
+    const s = document.getSelection();
+    return !!(s && !s.isCollapsed && el.msgs && (el.msgs.contains(s.anchorNode) || el.msgs.contains(s.focusNode)));
+  }
+  function clearHold() { clearTimeout(st.holdTimer); st.holdTimer = 0; st.heldSince = 0; }
+  function onSelectionChange() { if (st.heldSince && !selectingInMsgs()) schedule('msgs'); }
+  /** Which message and which of its controls has keyboard focus, so a rebuild can put it back. */
+  function msgFocus() {
+    const a = document.activeElement;
+    if (!a || !el.msgs || a === el.msgs || !el.msgs.contains(a)) return null;
+    const row = a.closest('[data-id]');
+    if (!row) return { id: null };
+    if (a === row) return { id: row.dataset.id, self: true };
+    return { id: row.dataset.id, key: controlKey(a), idx: Array.from(row.querySelectorAll(FOCUSABLE)).indexOf(a) };
+  }
+  function restoreMsgFocus(was) {
+    if (!was || (document.activeElement && document.activeElement !== document.body)) return;
+    const row = was.id && el.msgs.querySelector(`[data-id="${CSS.escape(was.id)}"]`);
+    if (!row) { el.msgs.focus({ preventScroll: true }); return; } // the message is gone: stay in the list, not on <body>
+    if (was.self) { row.focus({ preventScroll: true }); return; }
+    row.classList.add('restoring'); // its hover tools are display:none until the row has focus
+    const all = Array.from(row.querySelectorAll(FOCUSABLE));
+    const target = all.find(b => controlKey(b) === was.key) || all[was.idx] || all[0];
+    (target || el.msgs).focus({ preventScroll: true });
+    row.classList.remove('restoring');
+  }
+
+  /* ---- keyboard: the message list is one Tab stop (a "roving" one). ↑ ↓ Home End move between messages;
+   *      Tab goes into the focused message's buttons, then on to the composer. Each message used to add 7–9 Tab stops. ---- */
+  const ROW = '.msg[data-id]';
+  function setupRoving(box) {
+    const rows = Array.from(box.querySelectorAll(ROW));
+    if (!rows.length) return;
+    box.querySelectorAll(`${ROW} :is(${FOCUSABLE})`).forEach(c => { c.tabIndex = -1; c.dataset.rv = '1'; });
+    const cur = (st.rovingId && rows.find(r => r.dataset.id === st.rovingId)) || rows[rows.length - 1]; // default: the newest message
+    for (const r of rows) r.tabIndex = r === cur ? 0 : -1;
+    st.rovingId = cur.dataset.id;
+  }
+  function onMsgFocusIn(e) {
+    const row = e.target.closest && e.target.closest(ROW);
+    if (!row || !el.msgs.contains(row)) return;
+    if (st.rovingId !== row.dataset.id) {
+      const old = el.msgs.querySelector(`${ROW}[tabindex="0"]`);
+      if (old && old !== row) old.tabIndex = -1;
+      row.tabIndex = 0;
+      st.rovingId = row.dataset.id;
+    }
+    row.querySelectorAll('[data-rv]').forEach(c => { c.tabIndex = 0; }); // its buttons join the Tab order while it has focus
+  }
+  function onMsgFocusOut(e) {
+    const row = e.target.closest && e.target.closest(ROW);
+    if (!row || (e.relatedTarget && row.contains(e.relatedTarget))) return;
+    row.querySelectorAll('[data-rv]').forEach(c => { c.tabIndex = -1; });
+  }
+  function onMsgKey(e) {
+    const row = e.target;
+    if (!row.matches || !row.matches(ROW) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const rows = Array.from(el.msgs.querySelectorAll(ROW));
+    const i = rows.indexOf(row);
+    const j = { ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (j === undefined) return;
+    e.preventDefault();
+    const t = rows[Math.max(0, Math.min(rows.length - 1, j))];
+    if (t && t !== row) { t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' }); }
   }
 
   function maybeMarkRead() {
@@ -1468,7 +1689,21 @@
 
   /* ================= notifications ================= */
 
+  const msgPreview = m => m.decryptError ? 'New message' : (m.text ? (m.poll ? '📊 Poll: ' : '') + m.text.replace(/\s+/g, ' ').slice(0, 140) : '📎 Sent an attachment');
+  /** Screen readers: read out new messages in the conversation that's open (muted or not: it's on screen). */
+  function announce(ch, msgs) {
+    if (ch.id !== st.openId || !el.announcer || document.visibilityState !== 'visible') return;
+    const shown = msgs.filter(m => !m.deleted && m.verified);
+    if (!shown.length) return;
+    const text = shown.length === 1
+      ? `${A.name(shown[0].userId)}: ${msgPreview(shown[0])}`
+      : `${shown.length} new messages from ${Array.from(new Set(shown.map(m => A.name(m.userId)))).join(', ')}`;
+    el.announcer.textContent = ''; // clear first so the same words are announced again
+    setTimeout(() => { if (el.announcer) el.announcer.textContent = text; }, 60);
+  }
+
   function onIncoming({ ch, msgs }) {
+    announce(ch, msgs);
     if (Y.isMuted(ch.id)) return;
     const viewing = ch.id === st.openId && document.visibilityState === 'visible' && document.hasFocus();
     // Notification settings (1.15): direct messages, group chats (and private channels), public channels; mentions have their own switch
@@ -1480,8 +1715,7 @@
       if (mentioned ? !N.allow('mentions') : !N.allow(kind)) continue;
       const who = A.name(m.userId);
       const title = ch.kind === 'dm' ? who : `${who} in ${chName(ch)}`;
-      const body = m.decryptError ? 'New message' : (m.text ? (m.poll ? '📊 Poll: ' : '') + m.text.replace(/\s+/g, ' ').slice(0, 140) : '📎 Sent an attachment');
-      SC.app.notify({ title, body, tag: ch.id, onClick: () => Chat.open(ch.id) });
+      SC.app.notify({ title, body: msgPreview(m), tag: ch.id, onClick: () => Chat.open(ch.id) });
     }
   }
 
@@ -1489,7 +1723,7 @@
 
   function quickSwitcher() {
     const input = h('input', { placeholder: 'Jump to a channel or person', 'aria-label': 'Jump to', autofocus: true });
-    const list = h('div', { class: 's-list', role: 'listbox' });
+    const list = h('div', { class: 's-list', role: 'listbox', 'aria-label': 'Channels and people' });
     let items = [], sel = 0;
     function compute() {
       const q = input.value.trim().toLowerCase().replace(/^[#@]/, '');
@@ -2101,7 +2335,7 @@
     st.editingId = null;
     st.firstRender = true;
     st.annFresh = new Set(feedPending(feed).map(a => a.id));
-    el.root.classList.remove('side-open');
+    setSide(false);
     UI.closePopover();
     renderSidebar(); renderHeader(); renderKeyNotice(); buildComposer(); renderMessages(); renderPins();
   }
@@ -2117,7 +2351,7 @@
     const feed = annFeed();
     const items = Y.announcementList().filter(a => feedOf(a) === feed).reverse(); // oldest first, like a chat
     const frag = document.createDocumentFragment();
-    frag.appendChild(h('div', { class: 'intro' }, h('h3', null, feedName(feed)),
+    frag.appendChild(h('div', { class: 'intro' }, h('h2', null, feedName(feed)),
       h('p', null, feed ? `Private announcements for ${A.teamName(feed)}. Only people in the group can read them: they’re encrypted for each of them. Each one stays here for a year.`
         : `Messages from the admins to everyone in ${A.ws.name}. Each one stays here for a year.`)));
     if (!items.length) frag.appendChild(h('div', { class: 'ann-empty' }, 'No announcements yet.'));
@@ -2925,7 +3159,7 @@
     Y.openId = null;
     U.ls.set('lastOpen.' + A.ws.id, st.openId);
     st.editingId = null;
-    el.root.classList.remove('side-open');
+    setSide(false);
     UI.closePopover();
     renderSidebar(); renderHeader(); renderKeyNotice(); buildComposer(); renderMessages(); renderPins();
   }
@@ -2938,7 +3172,7 @@
     U.ls.set('lastOpen.' + A.ws.id, st.openId);
     st.editingId = null;
     st.teamBuilt = null;
-    el.root.classList.remove('side-open');
+    setSide(false);
     UI.closePopover();
     renderSidebar(); renderHeader(); renderKeyNotice(); buildComposer(); renderMessages(); renderPins();
   }
