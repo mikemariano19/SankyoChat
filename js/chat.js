@@ -3494,6 +3494,11 @@
 
   /** Shown once after each update (newest first). Add an entry here whenever APP_VERSION goes up. */
   const NEWS = [
+    { version: '1.19.0', items: [
+      ['office', 'Workspace Chat', 'A new room at the top of the sidebar: a pixel-art picture of the office floor beside the chat. Make your own character, pick a desk, and your messages pop up as speech bubbles over your head.'],
+      ['status', 'Walk around', 'Hold Shift and press the arrow keys to get up and walk. Everyone sees you move. Press Enter next to an empty chair to sit, or Esc to go back to your desk.'],
+      ['check', 'Easier with the keyboard', 'Tab reaches the message list once, then the up and down arrows move between messages. In a narrow window the sidebar opens as a drawer.'],
+    ] },
     { version: '1.18.0', items: [
       ['bell', 'Unread counts are right in private windows', 'What you’ve read is now saved in the shared folder too, so a private (incognito) window or another PC no longer shows old messages as unread.'],
       ['bellOff', 'Read messages clear their pop-ups', 'Once you read a conversation, here or on another PC, its desktop notification goes away.'],
