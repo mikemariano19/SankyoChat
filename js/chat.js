@@ -197,6 +197,7 @@
       A.events.on('users', () => { schedule('side', 'head', 'msgs', 'banners', 'office'); askTeamIfNeeded(); }),
       A.events.on('wsTampered', () => { st.banners.wsTampered = true; schedule('banners'); }),
       SC.backup.onChange(() => schedule('banners')),
+      SC.draw.events.on('change', () => schedule('banners')),
     ];
     if (narrowMq) { narrowMq.addEventListener('change', syncSide); unsub.push(() => narrowMq.removeEventListener('change', syncSide)); }
     document.addEventListener('selectionchange', onSelectionChange);
@@ -562,6 +563,7 @@
           h('div', { class: 'sub' }, `#workspace chat · Public room · ${here} here now`)),
         h('div', { class: 'tools' },
           h('div', { class: 'of-zoom', role: 'group', 'aria-label': 'Zoom' }, zb('zoom', 'Zoom', 'Bigger: see what everyone looks like, scroll to move around'), zb('fit', 'Fit', 'Whole office on screen')),
+          h('button', { class: 'btn btn-sm btn-primary', onclick: () => SC.draw.open() }, icon('edit'), 'Draw & Guess'),
           h('button', { class: 'btn btn-sm', onclick: () => OFV.startPicking() }, OFV.mySeat() ? 'Change seat' : 'Pick a seat'),
           h('button', { class: 'btn btn-sm', onclick: () => OFV.avatarDialog().then(ok => { if (ok && !OFV.mySeat()) OFV.startPicking(); }) }, icon('status'), 'Edit my avatar'),
           h('button', { class: 'e2e plain', title: 'Anyone in the workspace can read #workspace chat. Click to learn more.', onclick: () => privacyDialog('public') }, 'Not encrypted'),
@@ -659,6 +661,26 @@
     jumpTo(ch, p.id);
   }
 
+  /** Draw & Guess (js/draw.js): someone is drawing → everyone else gets a Guess banner; my own round, if I closed its window. */
+  function drawBanner(list) {
+    const DR = SC.draw;
+    if (!DR || DR.isOpen()) return;
+    const mineR = DR.mine();
+    if (mineR) {
+      list.push(h('div', { class: 'banner info dg-banner', role: 'status' }, icon('edit'),
+        h('span', null, h('b', null, `You’re drawing “${mineR.word}”. `), 'Everyone is guessing.'),
+        h('button', { class: 'btn btn-sm btn-primary', onclick: () => DR.open() }, 'Back to drawing')));
+      return;
+    }
+    const cur = DR.cur;
+    if (!cur || cur.data.userId === meId() || st.drawDismissed === cur.rid) return;
+    const solved = DR.solved();
+    list.push(h('div', { class: 'banner info dg-banner', role: 'status' }, icon('edit'),
+      h('span', null, h('b', null, `${A.name(cur.data.userId)} is drawing. `), solved ? `You guessed it (+${solved.points}). Watch the others try.` : 'Guess the word for points!'),
+      h('span', { style: { marginLeft: 'auto', display: 'flex', gap: '8px' } },
+        h('button', { class: 'btn btn-sm btn-primary', onclick: () => DR.open() }, solved ? 'Watch' : 'Guess'),
+        h('button', { class: 'btn btn-sm', onclick: () => { st.drawDismissed = cur.rid; schedule('banners'); } }, 'Not now'))));
+  }
   function renderBanners() {
     if (!el.banners) return;
     const list = [];
@@ -696,6 +718,7 @@
           'Until then, group-only messages don’t reach them.'),
         h('button', { class: 'btn btn-sm btn-primary', onclick: () => adminDialog('people') }, 'Review')));
     }
+    drawBanner(list);
     if (st.banners.update) {
       list.push(h('div', { class: 'banner info', role: 'status' }, icon('refresh'), h('span', null, h('b', null, 'A new version of Sankyo Chat is available. '), 'Reload to update.'),
         h('button', { class: 'btn btn-sm btn-primary', onclick: () => location.reload() }, 'Reload')));
@@ -3494,6 +3517,12 @@
 
   /** Shown once after each update (newest first). Add an entry here whenever APP_VERSION goes up. */
   const NEWS = [
+    { version: '1.20.0', items: [
+      ['edit', 'Draw & Guess', 'Workspace Chat → Draw & Guess: pick a secret word and draw it in 90 seconds while everyone in the workspace guesses. A banner tells everyone when someone starts drawing, wherever they are in the app. One person draws at a time.'],
+      ['poll', 'Points for quick guesses', 'Guessers get 10, 8, 6, 5, then 4 points in the order they guess; the drawer gets 2 for every correct guess. A letter is revealed at 45 and 70 seconds. See the Ranking tab for today, this week and this month.'],
+      ['search', 'Treasure hunt', 'Every day three small items are lost somewhere on the Workspace Chat floor. Hold Shift and press the arrow keys to walk around: the bar under the floor says Cold, Warm or Hot for the nearest one, and an item appears when you’re close. Walk over it to pick it up.'],
+      ['poll', 'Points and leaderboard', 'Each item is its own race: the first three finders get 5, 3 and 2 points, everyone else who finds it gets 1, so up to 15 points a day. Your best place shows as a medal on your name tag. Click the Treasure hunt box at the top right of the floor for hints and the leaderboard for today, this week and this month.'],
+    ] },
     { version: '1.19.0', items: [
       ['office', 'Workspace Chat', 'A new room at the top of the sidebar: a pixel-art picture of the office floor beside the chat. Make your own character, pick a desk, and your messages pop up as speech bubbles over your head.'],
       ['status', 'Walk around', 'Hold Shift and press the arrow keys to get up and walk. Everyone sees you move. Press Enter next to an empty chair to sit, or Esc to go back to your desk.'],

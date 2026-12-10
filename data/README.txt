@@ -10,6 +10,9 @@ All messages live in this folder. Staff need Modify access here (and only here).
   files\                attachments (direct-message files are encrypted)
   inbox\                feedback for the super admin (encrypted)
   admin\                admin actions (renames, removals, resets), each signed by the admin
+  office\               Workspace Chat: live walking positions
+  hunt\                 Treasure hunt finds, one folder per day (kept 62 days)
+  draw\                 Draw & Guess rounds: drawing, guesses, results (kept 62 days)
 
 Do not edit or rename files by hand. A copy of this folder is a full backup
 (direct messages stay encrypted in the copy).

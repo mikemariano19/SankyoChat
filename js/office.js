@@ -95,10 +95,13 @@
     const pickBar = h('div', { class: 'of-pick', role: 'status' });
     const walkBar = h('div', { class: 'of-pick of-walkbar', role: 'status', hidden: true });
     const legend = h('details', { class: 'of-legend' });
-    UI.set(box, stage, pickBar, walkBar, legend);
+    const huntChip = h('button', { class: 'of-hunt', type: 'button', onclick: () => SC.hunt.dialog() });
+    UI.set(box, stage, pickBar, walkBar, huntChip, legend);
     v = { box, stage, world, canvas, seats, bubbles, labels, pickBar, legend, zoom: 1, mode: zoomPref(),
       picking: false, focusSeat: null, shown: new Map(), seenMsgs: new Set(), since: Date.now(), bg: null, bgK: 0, legendOpen: !!U.ls.get('officeLegend', false), timers: new Set(),
-      walkBar, walk: null, keys: new Set(), walkRaf: 0 };
+      walkBar, walk: null, keys: new Set(), walkRaf: 0, huntChip };
+    v.huntOff = [SC.hunt.events.on('change', () => { if (v) draw(); }), SC.hunt.events.on('find', onHuntFind)];
+    SC.hunt.start();
     document.addEventListener('keydown', onWalkKey, true);
     document.addEventListener('keyup', onWalkKeyUp, true);
     window.addEventListener('blur', onWalkKeyUp);
@@ -125,6 +128,8 @@
     clearTimeout(v.pollTimer); clearTimeout(v.seatsTimer);
     if (v.walk) { v.walk = null; Y.setWalk(null); sendLive(true); } // leaving the Office: back to my desk
     ghosts.clear();
+    v.huntOff.forEach(off => off());
+    SC.hunt.stop();
     document.removeEventListener('keydown', onWalkKey, true);
     document.removeEventListener('keyup', onWalkKeyUp, true);
     window.removeEventListener('blur', onWalkKeyUp);
@@ -185,8 +190,10 @@
     for (const [sid, c] of r.bySeat) people.set(sid, { uid: c.uid, state: stateOf(c.uid), walk: walkPos(c.uid) });
     for (const s of L.seats) if (s.boss) people.set(s.id, { boss: s.boss, state: 'online' });
     drawFurniture(ctx, k, people);
+    SC.hunt.drawItem(ctx, k, v.walk);
     drawWalkers(ctx, k, people);
     if (fast) { placeBubbles(r); return; }
+    renderHuntChip();
     renderSeats(r, people);
     renderLabels();
     renderPickBar(r);
@@ -370,6 +377,7 @@
     if (x < L.wall + 6 || x > L.w - L.wall - 6 || y < L.wall + AV.H * CS - 4 || y > L.h - L.wall - 1) return false;
     return !OBSTACLES.some(o => x + 4 > o.x && x - 4 < o.x + o.w && y > o.y && y - 3 < o.y + o.h);
   }
+  OF.canStand = canStand; // js/hunt.js hides its item only where people can walk
   const editable = t => !!(t && t.closest && t.closest('input, textarea, select, [contenteditable]'));
 
   function onWalkKey(e) {
@@ -429,6 +437,7 @@
         v.walk.moving = true;
         keepInView();
         sendLive();
+        checkHunt();
         busy = true;
       } else if (v.walk.moving) {
         v.walk.moving = false; v.walk.step = 0;
@@ -558,8 +567,9 @@
     const bar = v.walkBar;
     if (!v.walk) { bar.hidden = true; bar.dataset.text = ''; UI.set(bar); return; }
     const sid = chairHere(), mine = OF.mySeat();
-    const text = sid ? (sid === mine ? 'Press Enter to sit back down at your desk' : 'Press Enter to sit at ' + sid)
-      : mine ? 'Walking · Enter next to a chair to sit · Esc to go back to your desk' : 'Walking · walk up to an empty chair and press Enter to sit';
+    const heat = SC.hunt.heat(v.walk.x, v.walk.y);
+    const text = (heat ? SC.hunt.heatText[heat] + ' · ' : '') + (sid ? (sid === mine ? 'Press Enter to sit back down at your desk' : 'Press Enter to sit at ' + sid)
+      : mine ? 'Walking · Enter next to a chair to sit · Esc to go back to your desk' : 'Walking · walk up to an empty chair and press Enter to sit');
     if (bar.dataset.text === text) return;
     bar.dataset.text = text; bar.hidden = false;
     UI.set(bar, h('span', null, text));
@@ -617,7 +627,7 @@
         title: p && p.boss ? `${p.boss.name} · ${s.id} (reserved)` : p ? `${mine ? 'You' : A.name(p.uid)} · ${s.id}${p.state === 'offline' ? ' (offline)' : ''}` : (v.picking ? `Sit at ${s.id}` : `${s.id} · empty`),
         style: { left: bx.x * z + 'px', top: bx.y * z + 'px', width: bx.w * z + 'px', height: bx.h * z + 'px' } },
       h('span', { class: 'sr-only' }, seatLabel(s, p, mine)),
-      p && p.state !== 'offline' && !p.walk ? h('span', { class: 'of-tag', 'aria-hidden': 'true' }, p.boss ? p.boss.name : mine ? 'You' : A.name(p.uid).split(/s+/)[0]) : null);
+      p && p.state !== 'offline' && !p.walk ? h('span', { class: 'of-tag', 'aria-hidden': 'true' }, p.boss ? p.boss.name : (SC.hunt.medal(p.uid) ? SC.hunt.medal(p.uid) + ' ' : '') + (mine ? 'You' : A.name(p.uid).split(/\s+/)[0])) : null);
     });
     v.seats.classList.toggle('small', z < 1.4);
     UI.set(v.seats, kids);
@@ -744,6 +754,51 @@
         h('span', { class: 'sr-only' }, ', ' + UI.stateLabel(x.p.state)))))),
       unseated.length ? h('p', { class: 'sub of-nosit' }, `Online without a seat: ${unseated.map(u => A.name(u.id)).join(', ')}`) : null);
     const w = v.legend.querySelector('.of-who'); if (w) w.scrollTop = scrollWas;
+  }
+
+  /* ================= treasure hunt (js/hunt.js) ================= */
+
+  /** Walking over one of today's items picks it up. */
+  function checkHunt() {
+    const w = v.walk;
+    if (!w || !SC.hunt.itemAt(w.x, w.y)) return;
+    SC.hunt.collect(w.x, w.y).then(res => {
+      if (!res) return;
+      const pts = SC.hunt.points(res.rank), sc = SC.hunt.scoreToday(), left = SC.hunt.COUNT - sc.found;
+      UI.toast(`You found ${res.item.item.name}! ${SC.hunt.ordinal(res.rank)}: +${pts} ${pts === 1 ? 'point' : 'points'}. ${left ? `${left} more to find today.` : 'That’s all three for today!'}`, 'ok');
+      say(meId(), `Found ${res.item.item.short}! ${SC.hunt.MEDALS[res.rank - 1] || '🎉'}`);
+      if (v) { draw(); if (v.walk) renderWalkBar(); }
+    });
+  }
+  /** Someone else found one (seen while the Office is open): a bubble over them, and a note for a first find. */
+  function onHuntFind(f) {
+    if (!v) return;
+    const t = SC.hunt.today();
+    const it = t.items[f.n];
+    if (f.day !== t.day || !it) return;
+    say(f.userId, `Found ${it.item.short}! ${SC.hunt.MEDALS[f.rank - 1] || '🎉'}`);
+    if (f.rank === 1) UI.toast(`${A.name(f.userId)} found ${it.item.short} first.`);
+  }
+  /** The chip at the top right: how many of today's items I've found. Hidden while picking a seat. */
+  function renderHuntChip() {
+    const chip = v.huntChip;
+    chip.hidden = v.picking;
+    const H = SC.hunt, t = H.today(), sc = H.scoreToday(), place = H.placeToday();
+    const ranked = place ? ` · ${H.ordinal(place)} today` : '';
+    const line = sc.found === H.COUNT ? `All ${H.COUNT} found · ${sc.points} points${ranked}`
+      : sc.found ? `${sc.found} of ${H.COUNT} found · ${sc.points} ${sc.points === 1 ? 'point' : 'points'}${ranked}`
+        : `${H.COUNT} items are lost today · click for hints`;
+    const key = line + chip.hidden;
+    if (chip.dataset.key === key) return;
+    chip.dataset.key = key;
+    chip.title = sc.found === H.COUNT ? 'Open the treasure hunt leaderboard' : 'Hints: ' + t.items.filter(it => !H.found(it.n)).map(it => `${it.item.name}: ${it.hint.toLowerCase()}`).join('; ') + '. Click for the leaderboard.';
+    UI.set(chip, h('span', { class: 'of-hunt-k', 'aria-hidden': 'true' }, sc.found === H.COUNT ? (H.medal(meId()) || '🎉') : '🔍'),
+      h('span', { class: 'of-hunt-t' }, h('b', null, 'Treasure hunt'), h('span', null, line)));
+  }
+  /** A speech bubble that isn't a chat message (clicking it does nothing). */
+  function say(uid, text) {
+    if (!v) return;
+    bubble({ id: 'say_' + U.rand(6), userId: uid, text, ts: Date.now(), local: true, attachments: [] });
   }
 
   /* ================= speech bubbles ================= */

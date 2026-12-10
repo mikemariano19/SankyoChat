@@ -37,7 +37,7 @@
   const groupMiss = new Map(); // group id → newest activity ts when we last found we weren't a member (re-checked on newer activity)
   const discovering = new Map();
   let readMap = {};
-  let mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null };
+  let mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null, draw: null };
   let running = false;
   let timer = 0;
 
@@ -1270,7 +1270,7 @@
       for (const k of Object.keys(mine.lastPost)) if (mine.lastPost[k] < cutoff) delete mine.lastPost[k];
       for (const k of Object.keys(mine.notifSeen)) if (!(mine.notifSeen[k] >= Date.now() - 30 * U.DAY_MS)) delete mine.notifSeen[k];
       for (const k of Object.keys(mine.acks)) { const pn = U.parseMsgName(k + '.json'); if (!pn || pn.ts < Date.now() - Y.ANN_DAYS * U.DAY_MS) delete mine.acks[k]; }
-      const data = { v: 1, userId: uid, lastSeen: Date.now(), status: status || Y.myStatus(), statusText: mine.statusText, statusTs: mine.statusTs, lastPost: mine.lastPost, seen: mySeen(), acks: mine.acks, notifRead: mine.notifRead, notifSeen: mine.notifSeen, boardRead: mine.boardRead, calRead: mine.calRead, seat: mine.seat, walk: mine.walk };
+      const data = { v: 1, userId: uid, lastSeen: Date.now(), status: status || Y.myStatus(), statusText: mine.statusText, statusTs: mine.statusTs, lastPost: mine.lastPost, seen: mySeen(), acks: mine.acks, notifRead: mine.notifRead, notifSeen: mine.notifSeen, boardRead: mine.boardRead, calRead: mine.calRead, seat: mine.seat, walk: mine.walk, draw: mine.draw };
       await S.writeJSON(`presence/${uid}.json`, data);
       Y.presence.set(uid, { data, mtime: 0 });
     } catch (e) { handleErr(e); } finally {
@@ -1324,6 +1324,21 @@
     const p = Y.presence.get(uid);
     const w = p && p.data && p.data.walk;
     return walkOk(w) && Date.now() - w.ts < 30 * 60000 ? w : null;
+  };
+  /* Draw & Guess (js/draw.js): the round I'm drawing right now, {rid, until}, or null. Shared on the heartbeat so
+   * every PC learns about a new round within a few seconds without listing the draw folder. Not merged between my
+   * own PCs: only the PC that draws announces it. */
+  const drawOk = d => !!d && typeof d === 'object' && typeof d.rid === 'string' && /^\d{13}_[a-z0-9]{4}_[a-z0-9]{4}$/.test(d.rid) && typeof d.until === 'number';
+  Y.setDrawing = function (d) {
+    mine.draw = d ? { rid: d.rid, until: d.until } : null;
+    heartbeat();
+  };
+  /** The round someone says they're drawing (null = none, or it ended more than a minute ago). */
+  Y.drawingOf = function (uid) {
+    if (A.me && uid === me()) return mine.draw;
+    const p = Y.presence.get(uid);
+    const d = p && p.data && p.data.draw;
+    return drawOk(d) && Date.now() < d.until + 60000 ? d : null;
   };
   /** When this person was last signed in (0 = never seen). */
   Y.lastSeenOf = uid => (A.me && uid === me() ? Date.now() : ((Y.presence.get(uid) || {}).data || {}).lastSeen || 0);
@@ -1535,7 +1550,7 @@
     Y.startedAt = Date.now();
     Y.connected = true;
     readMap = U.ls.get(readKeyName(), {});
-    mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null };
+    mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null, draw: null };
     Y.announcements.clear(); badAnn.clear(); annHint = 0;
     prefs = emptyPrefs(); prefsTs = 0; prefsMtime = 0; prefsQueue = Promise.resolve();
     try { await loadPrefs(); } catch (e) { console.warn('prefs', e); }
