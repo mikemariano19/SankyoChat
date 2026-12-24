@@ -863,12 +863,13 @@
       if (keys.length === 1 && p.archived === true && A.canAt(a.userId, a.kid, a.ts, 'ch.makePrivate')) return true;
       return A.canAt(a.userId, a.kid, a.ts, 'ch.manage');
     }
+    if (a.type === 'vnote') return typeof a.target === 'string' && A.canAt(a.userId, a.kid, a.ts, 'msg.hide');
     return false;
   }
 
   function recompute() {
     const ws = A.ws || {};
-    const eff = { channels: JSON.parse(JSON.stringify(ws.channels || {})), removed: new Set(ws.removed || []), resets: Object.assign({}, ws.resets), teams: {} };
+    const eff = { channels: JSON.parse(JSON.stringify(ws.channels || {})), removed: new Set(ws.removed || []), resets: Object.assign({}, ws.resets), teams: {}, vnotes: new Set() };
     const actions = Array.from(A.adminLog.values()).sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
     for (const a of actions) {
       a.valid = actionAllowed(a, eff);
@@ -880,6 +881,8 @@
         if (typeof p.description === 'string') cur.description = p.description.slice(0, 250);
         if (typeof p.archived === 'boolean') cur.archived = p.archived;
         eff.channels[a.target] = cur;
+      } else if (a.type === 'vnote') {
+        eff.vnotes.add(a.target.slice(0, 80));
       } else if (a.type === 'team') {
         const t = A.normalizeTeam(a.team); // a group id (older files may hold a name; resolved when read)
         if (t) eff.teams[a.target] = t; else delete eff.teams[a.target];
@@ -907,7 +910,7 @@
     await U.mapLimit(names, 8, async n => {
       const p = U.parseMsgName(n);
       const raw = await S.readJSON('admin/' + n);
-      if (!raw || raw.id !== p.id || raw.userId !== p.userId || raw.ts !== p.ts || !['channel', 'remove', 'reset', 'team'].includes(raw.type)) { badLog.add(n); return; }
+      if (!raw || raw.id !== p.id || raw.userId !== p.userId || raw.ts !== p.ts || !['channel', 'remove', 'reset', 'team', 'vnote'].includes(raw.type)) { badLog.add(n); return; }
       const key = await actorKey(raw.userId, raw.kid);
       if (!key || !(await C.verify(key, raw))) { badLog.add(n); return; }
       A.adminLog.set(n, raw);
@@ -928,6 +931,13 @@
     recompute();
     A.events.emit('workspace');
   }
+
+  /** Sankyo Village: remove a guestbook note for everyone. key = '<writer id>:<time>' (js/village-game.js nkey). */
+  A.removeVillageNote = async function (key) {
+    if (!A.can('msg.hide')) throw err('Only admins can remove guestbook notes.');
+    if (typeof key !== 'string' || !/^[a-z0-9]{4}:\d{1,16}$/.test(key)) throw err('That note can’t be removed.');
+    await adminAction('vnote', key);
+  };
 
   /** Admins may manage regular staff; only the super admin may manage admins. */
   function checkTarget(id, verb) {

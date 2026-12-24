@@ -7,7 +7,9 @@
   const App = {};
 
   SC.APP_FILES = ['index.html', 'check.html', 'css/app.css', 'js/version.js', 'js/util.js', 'js/store.js', 'js/crypto.js',
-    'js/account.js', 'js/sync.js', 'js/notify.js', 'js/board.js', 'js/calendar.js', 'js/emoji.js', 'js/ui.js', 'js/board-ui.js', 'js/calendar-ui.js', 'js/backup.js', 'js/roles-ui.js', 'js/chat.js', 'js/app.js', 'js/check.js'];
+    'js/account.js', 'js/sync.js', 'js/notify.js', 'js/board.js', 'js/calendar.js', 'js/emoji.js', 'js/ui.js', 'js/board-ui.js', 'js/calendar-ui.js', 'js/backup.js', 'js/roles-ui.js', 'js/chat.js', 'js/app.js', 'js/check.js',
+    'js/avatar.js', 'js/office-layout.js', 'js/office.js', 'js/hunt.js', 'js/draw.js',
+    'js/village-map.js', 'js/village.js', 'js/village-game.js', 'css/village.css', 'assets/village.html'];
 
   const dataPath = () => U.dataPathFromLocation(location.href);
   const connectedLabel = () => {

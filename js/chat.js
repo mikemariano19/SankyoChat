@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   const SC = root.SC;
-  const U = SC.util, A = SC.account, Y = SC.sync, UI = SC.ui, C = SC.crypto, S = SC.store, N = SC.notify, B = SC.board, BV = SC.boardView, K = SC.calendar, KV = SC.calendarView, OFV = SC.office;
+  const U = SC.util, A = SC.account, Y = SC.sync, UI = SC.ui, C = SC.crypto, S = SC.store, N = SC.notify, B = SC.board, BV = SC.boardView, K = SC.calendar, KV = SC.calendarView, VL = SC.village;
   const h = UI.h, icon = UI.icon;
   /** @namespace SC.chat */
   const Chat = {};
@@ -66,10 +66,11 @@
   const isBoard = () => typeof st.openId === 'string' && st.openId.startsWith(BOARD);
   const openBoardId = () => (isBoard() ? st.openId.slice(BOARD.length) : '');
   const openTeamId = () => (isTeam() ? st.openId.slice(TEAM.length) : '');
-  /** The Office (js/office.js): the #office channel shown beside a pixel-art floor. '@office' opens it (and makes the
-   *  channel the first time, for someone allowed to create channels). */
+  /** Sankyo Village (js/village.js, 1.21): the #village channel shown beside the village, in the place the Office
+   *  floor had. '@office' opens it (and makes the channel the first time, for someone allowed to create channels).
+   *  The old #office channel is an ordinary public channel now. */
   const OFFICE = '@office';
-  const isOfficeChan = ch => !!ch && ch.kind === 'public' && Y.info(ch).name === 'office' && !Y.info(ch).archived;
+  const isOfficeChan = ch => !!ch && ch.kind === 'public' && Y.info(ch).name === 'village' && !Y.info(ch).archived;
   const officeChan = () => Array.from(Y.chans.values()).find(isOfficeChan) || null;
   const isOffice = () => isOfficeChan(Y.chans.get(st.openId));
   const cur = () => Y.chans.get(st.openId);
@@ -92,12 +93,11 @@
     if (d.has('banners')) renderBanners();
     if (d.has('composer')) buildComposer();
     if (d.has('msgs')) { renderMessages(); renderPins(); }
-    if (d.has('office') && isOffice()) OFV.update();
+    if (d.has('office') && isOffice()) VL.update();
   }
-  /** The #office channel is shown as #workspace chat (its stored name stays 'office': channel names have no spaces). */
-  const shownName = (ch, info) => (isOfficeChan(ch) ? 'workspace chat' : (info || Y.info(ch)).name);
-  const OFFICE_ABOUT = 'Everyone’s room. Messages show as speech bubbles on the floor.';
-  /** Workspace Chat always shows its own description (older copies of the channel were made saying “The Office”). */
+  const shownName = (ch, info) => (info || Y.info(ch)).name;
+  const OFFICE_ABOUT = 'Sankyo Village chat. Messages show as speech bubbles over people in the village.';
+  /** #village always shows its own description. */
   const shownAbout = (ch, info) => (isOfficeChan(ch) ? OFFICE_ABOUT : (info || Y.info(ch)).description);
   const chName = ch => (ch.kind === 'public' || Y.isPrivateChannel(ch) ? '#' : '') + shownName(ch);
   /** Words only screen readers hear (part of a control's name, next to a visual-only tag or count). */
@@ -148,7 +148,7 @@
     el.composerWrap = h('div', { class: 'composer-wrap' });
     // screen readers hear new messages in the open conversation here (the list itself is rebuilt, so it can't be the live region)
     el.announcer = h('div', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
-    el.office = h('section', { class: 'office', 'aria-label': 'Workspace Chat floor', hidden: true });
+    el.office = h('section', { class: 'office village', 'aria-label': 'Sankyo Village', hidden: true });
     el.officeNote = h('p', { class: 'office-note', hidden: true }, 'Bubbles show the first 40 characters for 8 seconds. The full message stays here.');
     el.conv = h('main', { class: 'conv' }, el.banners, el.head, el.office, el.keyNotice, el.pins, el.msgs, el.composerWrap, el.officeNote, el.announcer);
     el.root = h('div', { class: 'chat' }, el.side, el.conv);
@@ -173,7 +173,7 @@
     setupDrop();
 
     unsub = [
-      Y.events.on('messages', ch => { if (ch.id === st.openId) { schedule('msgs'); if (isOffice()) OFV.onMessages(ch); } schedule('side'); }),
+      Y.events.on('messages', ch => { if (ch.id === st.openId) { schedule('msgs'); if (isOffice()) VL.onMessages(ch); } schedule('side'); }),
       Y.events.on('channels', () => schedule('side')),
       Y.events.on('group', ch => { if (ch.id === st.openId) schedule('head', 'composer'); }),
       Y.events.on('groupGone', ch => {
@@ -198,6 +198,7 @@
       A.events.on('wsTampered', () => { st.banners.wsTampered = true; schedule('banners'); }),
       SC.backup.onChange(() => schedule('banners')),
       SC.draw.events.on('change', () => schedule('banners')),
+      VL.events.on('change', () => schedule('side', 'head')),
     ];
     if (narrowMq) { narrowMq.addEventListener('change', syncSide); unsub.push(() => narrowMq.removeEventListener('change', syncSide)); }
     document.addEventListener('selectionchange', onSelectionChange);
@@ -232,7 +233,7 @@
     thumbLoading.clear();
     Array.from(viewers).forEach(close => close());
     KV.close();
-    OFV.unmount();
+    VL.reset();
     st.unmounting = true; // closing an announcement pop-up here (sign-out) shouldn't count as reading it
     try { UI.closeAll(); } finally { st.unmounting = false; }
     el = {};
@@ -407,49 +408,44 @@
     document.title = (n ? `(${n}) ` : '') + A.ws.name;
   }
 
-  /** Sidebar → Office: the whole workspace's room, at the top. */
+  /** Sidebar → Sankyo Village: the whole workspace's village, at the top. */
   function officeItem() {
     const ch = officeChan();
     const active = isOffice();
     const n = ch && !active ? ch.unread : 0;
-    const here = A.activeUsers().filter(u => Y.seatOf(u.id) && Y.presenceOf(u.id).state !== 'offline').length;
+    const here = VL.hereCount();
     return h('button', { class: 'side-item office-side' + (active ? ' active' : '') + (n ? ' unread' : ''), 'data-open': OFFICE, 'data-key': 'ch:' + OFFICE,
       'aria-current': active ? 'page' : null },
-    icon('office'), h('span', { class: 'lbl' }, 'Workspace Chat'),
-    here ? h('span', { class: 'cnt', title: `${here} at their desk now` }, srOnly(', '), String(here), srOnly(' at their desk')) : null,
+    icon('office'), h('span', { class: 'lbl' }, 'Sankyo Village'),
+    here ? h('span', { class: 'cnt', title: `${here} in the village now` }, srOnly(', '), String(here), srOnly(' in the village')) : null,
     n ? h('span', { class: 'badge' + (ch.mentions ? ' red' : '') }, String(ch.mentions || n)) : null, n ? srOnly(`, ${n} unread`) : null);
   }
 
-  /** Open the Office. The #office channel is made the first time by someone who may create channels. */
+  /** Open Sankyo Village. The #village channel is made the first time by someone who may create channels. */
   async function openOffice() {
     let ch = officeChan();
     if (!ch && A.can('ch.create')) {
-      try { ch = await Y.createChannel({ name: 'office', description: OFFICE_ABOUT }); }
+      try { ch = await Y.createChannel({ name: 'village', description: OFFICE_ABOUT }); }
       catch (e) { UI.toast(e.message, 'error'); return; }
     }
-    if (!ch) { UI.toast('Workspace Chat isn’t set up yet. An admin opens it once to set it up.'); return; }
+    if (!ch) { UI.toast('Sankyo Village isn’t set up yet. An admin opens it once to set it up.'); return; }
     return Chat.open(ch.id);
   }
 
-  /** Office mode on or off: the floor takes the left of the main pane, the #office chat becomes the panel on the right. */
+  /** Village mode on or off: the village takes the left of the main pane, the #village chat becomes the panel on the right. */
   function syncOffice() {
     const on = isOffice();
     el.conv.classList.toggle('office-mode', on);
     el.office.hidden = !on;
     el.officeNote.hidden = !on;
-    if (!on) { if (OFV.mounted()) OFV.unmount(); return; }
-    if (OFV.mounted()) return;
-    OFV.mount(el.office, {
-      profile: id => profileDialog(id),
+    if (!on) { if (VL.mounted()) VL.unmount(); return; }
+    if (VL.mounted()) return;
+    VL.mount(el.office, {
+      focusComposer: () => { if (el.ta) el.ta.focus(); },
       openDM: id => Chat.openUser(id),
-      jump: m => { const ch = cur(); if (ch && m && !m.local) jumpTo(ch, m.id); },
+      profile: id => profileDialog(id),
     });
-    OFV.onMessages(cur());
-    // first visit: make a character, then pick a seat
-    if (!OFV.hasAvatar() && !st.officeAsked) {
-      st.officeAsked = true;
-      setTimeout(() => { if (isOffice()) OFV.avatarDialog({ first: true }).then(() => { if (isOffice() && !OFV.mySeat()) OFV.startPicking(); }); }, 300);
-    }
+    VL.onMessages(cur());
   }
 
   function onSideClick(e) {
@@ -555,18 +551,14 @@
     if (!ch) { UI.set(el.head); return; }
     const info = Y.info(ch);
     if (isOffice()) {
-      const here = A.activeUsers().filter(u => Y.seatOf(u.id) && Y.presenceOf(u.id).state !== 'offline').length;
-      const zoom = OFV.zoomMode();
-      const zb = (mode, label, title) => h('button', { type: 'button', 'aria-pressed': String(zoom === mode), title, onclick: () => { OFV.setZoom(mode); renderHeader(); } }, label);
+      const here = VL.hereCount(), hours = VL.hoursNote();
       UI.set(el.head, menuBtn, h('span', { class: 'avatar ann-avatar', style: { width: '34px', height: '34px' } }, icon('office')),
-        h('div', { class: 'two' }, h('div', { class: 'title' }, h('span', { class: 'nm' }, 'Workspace Chat'), Y.isMuted(ch.id) ? icon('bellOff') : null),
-          h('div', { class: 'sub' }, `#workspace chat · Public room · ${here} here now`)),
+        h('div', { class: 'two' }, h('div', { class: 'title' }, h('span', { class: 'nm' }, 'Sankyo Village'), Y.isMuted(ch.id) ? icon('bellOff') : null),
+          h('div', { class: 'sub' }, `#village · Public room · ${here} in the village${hours ? ' · ' + hours : ''}`)),
         h('div', { class: 'tools' },
-          h('div', { class: 'of-zoom', role: 'group', 'aria-label': 'Zoom' }, zb('zoom', 'Zoom', 'Bigger: see what everyone looks like, scroll to move around'), zb('fit', 'Fit', 'Whole office on screen')),
           h('button', { class: 'btn btn-sm btn-primary', onclick: () => SC.draw.open() }, icon('edit'), 'Draw & Guess'),
-          h('button', { class: 'btn btn-sm', onclick: () => OFV.startPicking() }, OFV.mySeat() ? 'Change seat' : 'Pick a seat'),
-          h('button', { class: 'btn btn-sm', onclick: () => OFV.avatarDialog().then(ok => { if (ok && !OFV.mySeat()) OFV.startPicking(); }) }, icon('status'), 'Edit my avatar'),
-          h('button', { class: 'e2e plain', title: 'Anyone in the workspace can read #workspace chat. Click to learn more.', onclick: () => privacyDialog('public') }, 'Not encrypted'),
+          h('button', { class: 'btn btn-sm', onclick: () => SC.hunt.dialog() }, icon('search'), 'Treasure hunt'),
+          h('button', { class: 'e2e plain', title: 'Anyone in the workspace can read #village and everyone’s village (houses, coins, guestbooks). Click to learn more.', onclick: () => privacyDialog('public') }, 'Not encrypted'),
           h('button', { class: 'icon-btn', 'aria-label': 'Search messages', title: 'Search', onclick: () => searchDialog(ch.id) }, icon('search'))));
       return;
     }
@@ -3093,7 +3085,41 @@
       return h('div', null, err,
         h('div', { class: 'field' }, h('label', { for: 'ad-name' }, 'Workspace name'), name),
         h('div', { class: 'field' }, h('label', { for: 'ad-lock' }, 'Auto-lock when idle'), lock, h('div', { class: 'hint' }, 'Signs people out after this long without using the PC. Doesn’t apply where someone ticked “Keep me signed in”.')),
-        ok, groupNames(), updateSection());
+        ok, groupNames(), villageSection(), updateSection());
+    }
+    /** Sankyo Village opening hours (workspace.json `village`, js/village.js). */
+    function villageSection() {
+      const s = VL.settings();
+      const err = h('div', { class: 'form-error hidden', role: 'alert' });
+      const mode = h('select', { class: 'select', id: 'ad-vmode' },
+        [['all', 'Open all day'], ['hours', 'Open only at these times'], ['off', 'Closed']].map(([val, label]) => h('option', { value: val, selected: s.mode === val }, label)));
+      const def = [{ from: '12:00', to: '13:00' }, { from: '17:30', to: '19:00' }];
+      const rows = [0, 1].map(i => {
+        const r = s.hours[i] || (s.hours.length ? { from: '', to: '' } : def[i]);
+        const from = h('input', { class: 'input', type: 'time', value: r.from, 'aria-label': `Time ${i + 1}: opens` });
+        const to = h('input', { class: 'input', type: 'time', value: r.to, 'aria-label': `Time ${i + 1}: closes` });
+        return { from, to, el: h('div', { class: 'row', style: { gap: '8px', marginBottom: '6px' } }, from, h('span', null, 'to'), to) };
+      });
+      const times = h('div', { class: 'field' }, h('label', null, 'Opening times (this PC’s clock)'), rows.map(r => r.el),
+        h('div', { class: 'hint' }, 'Leave the second row empty for one opening time. People in the village when it closes are taken out within 30 seconds; their progress is saved.'));
+      const sync = () => { times.hidden = mode.value !== 'hours'; };
+      mode.addEventListener('change', sync); sync();
+      const btn = h('button', { class: 'btn' }, 'Save village hours');
+      btn.addEventListener('click', () => UI.busy(btn, null, async () => {
+        const hours = [];
+        for (const r of rows) {
+          if (!r.from.value && !r.to.value) continue;
+          if (!VL.timeOk(r.from.value) || !VL.timeOk(r.to.value) || r.from.value >= r.to.value) throw new Error('Each opening time needs a start and an end, and the end must be later the same day.');
+          hours.push({ from: r.from.value, to: r.to.value });
+        }
+        if (mode.value === 'hours' && !hours.length) throw new Error('Add at least one opening time, or choose Open all day.');
+        await A.saveWorkspace({ village: { mode: mode.value, hours } });
+        UI.toast('Village hours saved', 'ok');
+      }, err));
+      return h('div', { class: 'group-names' }, h('h3', null, 'Sankyo Village'), err,
+        h('div', { class: 'field' }, h('label', { for: 'ad-vmode' }, 'When the village is open'), mode,
+          h('div', { class: 'hint' }, 'When it’s closed, #village chat still works; only the game is hidden.')),
+        times, btn);
     }
     function updateSection() {
       const on = !!A.maintenance();
@@ -3517,6 +3543,16 @@
 
   /** Shown once after each update (newest first). Add an entry here whenever APP_VERSION goes up. */
   const NEWS = [
+    { version: '1.21.0', items: [
+      ['office', 'Sankyo Village', 'The Office floor is now a pixel-art village. The first time you open it, pick your lot on the map: the neighbour living there moves out. Everyone gets the same little house, does four small missions a day for coins, and spends them on their home and garden. When you’re away, your character keeps walking, fishing or gardening.'],
+      ['status', 'Visit and leave notes', 'Walk into anyone’s house, leave a note or a heart in their guestbook, and use emotes (keys 1 to 8). Your messages in #village pop up as speech bubbles over your head.'],
+      ['message', 'Talk, then send a message', 'Walk up to a member and talk to them (Space) to see their card: what they’re doing, a Send message button that opens a private chat with them, their profile, and a visit to their house. Private chats never show in the village.'],
+      ['office', 'Move house', 'Map → Move house: pay 800 coins, pick another free lot, and your house, furniture, garden and guestbook move with you. Your first lot is free.'],
+      ['status', 'Chatty neighbours', 'The sample neighbours now say things in speech bubbles. They never post in the chat. A neighbour with the same name as someone in your workspace uses another name.'],
+      ['search', 'Treasure hunt moved to the village', 'The three lost items are hidden around the village now. The box at the top left says Cold, Warm or Hot. Your points and rankings from the Office are kept.'],
+      ['status', 'A pet that follows you', 'Adopt a cat, dog, bunny, chick or hamster in Avatar (1,200 coins). It follows you everywhere, even into houses, and everyone sees it. Its colour and name are free to change; press Space next to any pet to pet it.'],
+      ['check', 'Saved on the shared drive', 'Coins, furniture and your collection book follow you to any PC. The super admin can open the village all day, only at set times, or close it (Admin settings → Settings).'],
+    ] },
     { version: '1.20.0', items: [
       ['edit', 'Draw & Guess', 'Workspace Chat → Draw & Guess: pick a secret word and draw it in 90 seconds while everyone in the workspace guesses. A banner tells everyone when someone starts drawing, wherever they are in the app. One person draws at a time.'],
       ['poll', 'Points for quick guesses', 'Guessers get 10, 8, 6, 5, then 4 points in the order they guess; the drawer gets 2 for every correct guess. A letter is revealed at 45 and 70 seconds. See the Ranking tab for today, this week and this month.'],

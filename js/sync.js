@@ -37,7 +37,7 @@
   const groupMiss = new Map(); // group id → newest activity ts when we last found we weren't a member (re-checked on newer activity)
   const discovering = new Map();
   let readMap = {};
-  let mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null, draw: null };
+  let mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null, draw: null, vil: { rev: 0, pos: null } };
   let running = false;
   let timer = 0;
 
@@ -1265,12 +1265,13 @@
         mergeNotif(cur);
         if ((cur.statusTs || 0) > mine.statusTs) { mine.statusText = cur.statusText || ''; mine.statusTs = cur.statusTs; }
         mergeSeat(cur);
+        if (cur.vil && typeof cur.vil.rev === 'number' && cur.vil.rev > mine.vil.rev) mine.vil.rev = cur.vil.rev;
       }
       const cutoff = Date.now() - 14 * U.DAY_MS;
       for (const k of Object.keys(mine.lastPost)) if (mine.lastPost[k] < cutoff) delete mine.lastPost[k];
       for (const k of Object.keys(mine.notifSeen)) if (!(mine.notifSeen[k] >= Date.now() - 30 * U.DAY_MS)) delete mine.notifSeen[k];
       for (const k of Object.keys(mine.acks)) { const pn = U.parseMsgName(k + '.json'); if (!pn || pn.ts < Date.now() - Y.ANN_DAYS * U.DAY_MS) delete mine.acks[k]; }
-      const data = { v: 1, userId: uid, lastSeen: Date.now(), status: status || Y.myStatus(), statusText: mine.statusText, statusTs: mine.statusTs, lastPost: mine.lastPost, seen: mySeen(), acks: mine.acks, notifRead: mine.notifRead, notifSeen: mine.notifSeen, boardRead: mine.boardRead, calRead: mine.calRead, seat: mine.seat, walk: mine.walk, draw: mine.draw };
+      const data = { v: 1, userId: uid, lastSeen: Date.now(), status: status || Y.myStatus(), statusText: mine.statusText, statusTs: mine.statusTs, lastPost: mine.lastPost, seen: mySeen(), acks: mine.acks, notifRead: mine.notifRead, notifSeen: mine.notifSeen, boardRead: mine.boardRead, calRead: mine.calRead, seat: mine.seat, walk: mine.walk, draw: mine.draw, vil: mine.vil };
       await S.writeJSON(`presence/${uid}.json`, data);
       Y.presence.set(uid, { data, mtime: 0 });
     } catch (e) { handleErr(e); } finally {
@@ -1339,6 +1340,28 @@
     const p = Y.presence.get(uid);
     const d = p && p.data && p.data.draw;
     return drawOk(d) && Date.now() < d.until + 60000 ? d : null;
+  };
+  /* Sankyo Village (js/village.js): vil = {rev, pos}. rev = when my village file last changed (others re-read it
+   * when this grows); pos = {x, y, dir, act, emo} while I'm in the village, null otherwise. Moving rides on the
+   * regular heartbeat; an emote, going into a house or leaving the village is shared at once. */
+  const vilPosOk = p => !!p && typeof p === 'object' && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= 0 && p.y >= 0 && p.x < 94 && p.y < 70;
+  function cleanVilPos(p) {
+    if (!vilPosOk(p)) return null;
+    const e = p.emo && typeof p.emo === 'object' && Number.isInteger(p.emo.k) && p.emo.k >= 0 && p.emo.k < 8 && typeof p.emo.t === 'number' ? { k: p.emo.k, t: p.emo.t } : null;
+    return { x: p.x, y: p.y, dir: Number.isInteger(p.dir) && p.dir >= 0 && p.dir < 4 ? p.dir : 0, act: typeof p.act === 'string' && /^[a-z]{1,10}$/.test(p.act) ? p.act : null, emo: e };
+  }
+  Y.setVillagePos = function (pos, now) {
+    mine.vil = { rev: mine.vil.rev, pos: pos ? cleanVilPos(pos) : null };
+    if (now) heartbeat();
+  };
+  Y.setVillageRev = function (ts) { mine.vil = { rev: Math.max(mine.vil.rev, ts), pos: mine.vil.pos }; heartbeat(); };
+  /** Someone's village presence: { rev, pos } (pos null = not in the village), or null. */
+  Y.villageOf = function (uid) {
+    if (A.me && uid === me()) return mine.vil;
+    const p = Y.presence.get(uid);
+    const vl = p && p.data && p.data.vil;
+    if (!vl || typeof vl !== 'object') return null;
+    return { rev: typeof vl.rev === 'number' ? vl.rev : 0, pos: cleanVilPos(vl.pos) };
   };
   /** When this person was last signed in (0 = never seen). */
   Y.lastSeenOf = uid => (A.me && uid === me() ? Date.now() : ((Y.presence.get(uid) || {}).data || {}).lastSeen || 0);
@@ -1550,7 +1573,7 @@
     Y.startedAt = Date.now();
     Y.connected = true;
     readMap = U.ls.get(readKeyName(), {});
-    mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null, draw: null };
+    mine = { lastPost: {}, statusText: '', statusTs: 0, acks: {}, notifRead: 0, notifSeen: {}, boardRead: 0, calRead: 0, seat: { id: null, since: 0 }, walk: null, draw: null, vil: { rev: 0, pos: null } };
     Y.announcements.clear(); badAnn.clear(); annHint = 0;
     prefs = emptyPrefs(); prefsTs = 0; prefsMtime = 0; prefsQueue = Promise.resolve();
     try { await loadPrefs(); } catch (e) { console.warn('prefs', e); }

@@ -10,7 +10,8 @@ All messages live in this folder. Staff need Modify access here (and only here).
   files\                attachments (direct-message files are encrypted)
   inbox\                feedback for the super admin (encrypted)
   admin\                admin actions (renames, removals, resets), each signed by the admin
-  office\               Workspace Chat: live walking positions
+  office\               the old Office floor (before 1.21): live walking positions
+  village\              Sankyo Village: one signed file per person (house, coins, guestbook notes)
   hunt\                 Treasure hunt finds, one folder per day (kept 62 days)
   draw\                 Draw & Guess rounds: drawing, guesses, results (kept 62 days)
 
