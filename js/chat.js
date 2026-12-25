@@ -28,7 +28,7 @@
   const article = w => (/^[aeiou]/i.test(w || '') ? 'an' : 'a');
   /** Admin settings tabs I may open. */
   const adminTabs = () => {
-    if (A.isOwner()) return ['people', 'roles', 'channels', 'activity', 'settings', 'backup', 'files'];
+    if (A.isOwner()) return ['people', 'roles', 'channels', 'activity', 'settings', 'village', 'backup', 'files'];
     if (A.isAdmin()) return ['people', 'channels', 'activity'];
     return [A.can('grp.accept') ? 'people' : null, A.can('ch.manage') ? 'channels' : null, A.can('log.view') ? 'activity' : null].filter(Boolean);
   };
@@ -199,6 +199,7 @@
       SC.backup.onChange(() => schedule('banners')),
       SC.draw.events.on('change', () => schedule('banners')),
       VL.events.on('change', () => schedule('side', 'head')),
+      VL.startAttendance(), // workdays logged in: the village's exclusive pets and roofs
     ];
     if (narrowMq) { narrowMq.addEventListener('change', syncSide); unsub.push(() => narrowMq.removeEventListener('change', syncSide)); }
     document.addEventListener('selectionchange', onSelectionChange);
@@ -2915,11 +2916,13 @@
     const panel = h('div', { role: 'tabpanel' });
     const tabBtn = (id, label) => h('button', { role: 'tab', 'aria-selected': String(tab === id), onclick: () => { tab = id; draw(); } }, label);
     const owner = A.isOwner();
-    const LABELS = { people: 'People', roles: 'Roles', channels: 'Channels', activity: 'Activity', settings: 'Settings', backup: 'Backups', files: 'App files' };
+    const LABELS = { people: 'People', roles: 'Roles', channels: 'Channels', activity: 'Activity', settings: 'Settings', village: 'Village', backup: 'Backups', files: 'App files' };
     function draw() {
       UI.set(tabs, allowed.map(id => tabBtn(id, LABELS[id])));
-      UI.set(panel, ({ people, roles, channels, activity, settings, backup, files })[tab]());
+      UI.set(panel, ({ people, roles, channels, activity, settings, village, backup, files })[tab]());
     }
+    /** Super admin: opening hours and the village master control (js/village.js). */
+    function village() { return VL.controlPanel(villageSection()); }
     function backup() {
       const BK = SC.backup;
       const s = BK.state();
@@ -3085,7 +3088,7 @@
       return h('div', null, err,
         h('div', { class: 'field' }, h('label', { for: 'ad-name' }, 'Workspace name'), name),
         h('div', { class: 'field' }, h('label', { for: 'ad-lock' }, 'Auto-lock when idle'), lock, h('div', { class: 'hint' }, 'Signs people out after this long without using the PC. Doesn’t apply where someone ticked “Keep me signed in”.')),
-        ok, groupNames(), villageSection(), updateSection());
+        ok, groupNames(), updateSection());
     }
     /** Sankyo Village opening hours (workspace.json `village`, js/village.js). */
     function villageSection() {
