@@ -1499,3 +1499,20 @@ canvas.pix { image-rendering: pixelated; display: block; }
 .bd-view-prog { display: flex; flex-direction: column; gap: 6px; }
 .bd-view-prog-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
 .bd-view-prog-row .btn { margin-left: auto; }
+/* the bottom row wraps in narrow columns instead of spilling out of the card */
+.bd-foot { flex-wrap: wrap; row-gap: 5px; min-width: 0; }
+.bd-foot .bd-due { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-card { min-width: 0; overflow: hidden; }
+.bd-list { overflow-x: hidden; }
+.bd-name-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+/* project board: "Needs update" filter, assigning from the card */
+.bd-fchip.bd-stale-chip { color: var(--bd-soon); border-color: color-mix(in srgb, var(--bd-soon) 45%, var(--border)); }
+.bd-fchip.bd-stale-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--bd-soon) 14%, var(--surface)); border-color: var(--bd-soon); }
+button.bd-assign-btn { background: transparent; cursor: pointer; font-family: inherit; }
+button.bd-assign-btn:hover { background: color-mix(in srgb, var(--bd-soon) 12%, transparent); border-style: solid; }
+button.bd-assign-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bd-assign-pop { width: 320px; padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: visible; }
+.bd-assign-head { font-size: 14px; }
+.bd-assign-foot { display: flex; justify-content: flex-end; gap: 6px; }
+.bd-assign-pop .form-error { margin: 0; }

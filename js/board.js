@@ -26,6 +26,16 @@
  * "you were assigned a project", "your project moved to Checking", "your project is Done". Read-state is
  * boardRead in my presence file (js/sync.js), so it follows me to other PCs.
  * Saving also sets lastPost['board:all'] in the admin's presence file, so other apps re-read within seconds.
+ * Progress from members: the project's members (not only admins) may set its progress. That is a smaller signed
+ * file in the same folder, `type: 'bprog'` with just `pct`. It counts only if its signer was a member of the project
+ * at that moment (by the admin file in force then) and the project wasn't locked or waiting to be received. The
+ * newest progress wins, whether an admin's or a member's. Saving the same value again is a "still at 40%" check-in.
+ * Reminder: a member of a project In progress gets a board notification when nobody has updated its progress for
+ * a working day (counted from the last update, from when it moved to In progress, or from when they were added).
+ * Admins get one summary a working day (from DIGEST_HOUR) of their board's projects not updated for DIGEST_DAYS.
+ * Working time skips weekends and the super admin's holidays (workspace.json `boardHolidays`).
+ * Finished projects (completed, deleted, or approved and received) are sealed: the 30-second refresh skips their
+ * folders and only the full sweep every SWEEP_MS looks at them again. Tests: tests/board-tests.html.
  * No DOM access; the UI listens to SC.board.events 'change'. */
 (function (root) {
   'use strict';
@@ -67,6 +77,47 @@
 
   /** projectId → valid revisions, oldest first */
   const revs = new Map();
+  /** projectId → members' progress files (signature checked; membership checked in rebuild), oldest first */
+  const progs = new Map();
+  /** A day without a progress update on a project In progress: its members get a reminder. */
+  B.REMIND_MS = 24 * 60 * 60 * 1000;
+  /** Admins get a morning summary of projects with no progress update for this many working days. */
+  B.DIGEST_DAYS = 2;
+  /** The summary shows from this hour (this PC's clock) on working days. */
+  B.DIGEST_HOUR = 9;
+
+  /* ---- working days: weekends and the super admin's holidays (workspace.json `boardHolidays`) don't count ---- */
+  const pad2 = n => String(n).padStart(2, '0');
+  /** "2026-12-25" in this PC's time zone. */
+  B.localYmd = t => { const d = new Date(t); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+  /** Holidays as YYYY-MM-DD, sorted, without repeats. */
+  B.holidays = () => U.uniq(((A.ws && A.ws.boardHolidays) || []).filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d))).sort();
+  const nextMidnight = t => { const d = new Date(t); d.setHours(24, 0, 0, 0); return d.getTime(); };
+  const workDay = (t, hol) => { const wd = new Date(t).getDay(); return wd !== 0 && wd !== 6 && !hol.has(B.localYmd(t)); };
+  B.isWorkDay = t => workDay(t, new Set(B.holidays()));
+  /** Working time between two moments: only the hours that fall on working days count. */
+  B.workMs = function (from, to) {
+    if (!(to > from)) return 0;
+    const hol = new Set(B.holidays());
+    let ms = 0;
+    for (let t = from, guard = 0; t < to && guard < 5000; guard++) {
+      const end = Math.min(nextMidnight(t), to);
+      if (workDay(t, hol)) ms += end - t;
+      t = end;
+    }
+    return ms;
+  };
+  /** The moment `ms` of working time after `from`. */
+  B.addWork = function (from, ms) {
+    const hol = new Set(B.holidays());
+    let t = from, left = ms;
+    for (let guard = 0; guard < 5000; guard++) {
+      const end = nextMidnight(t);
+      if (workDay(t, hol)) { if (end - t >= left) return t + left; left -= end - t; }
+      t = end;
+    }
+    return t;
+  };
   /** `${pid}/${file}` already handled for good (valid, or never valid) */
   const done = new Set();
   /** projectId → current project (deleted ones left out) */
@@ -114,8 +165,22 @@
   /** pid → the revisions that count, after the group rules; the project's board is fixed by its first file. */
   const valid = new Map();
 
+  /** Projects whose folder still has a file to look at again (unreadable, or its signer not known as an admin yet). */
+  const unsettled = new Set();
+  /** Projects that can't change any more (completed, deleted, or approved and received on the next board). Their
+   *  folders are skipped on the 30-second refresh and only looked at again on the full sweep every few minutes,
+   *  so a board with years of finished projects doesn't list hundreds of folders on the shared drive each time. */
+  const sealed = new Set();
+  B.SWEEP_MS = 10 * 60 * 1000;
+  let lastSweep = 0;
+
   async function readProject(pid) {
     const names = (await S.list(`${DIR}/${pid}`, 'file')).filter(n => U.MSG_RE.test(n) && !n.includes('.ev.'));
+    try { return await readFiles(pid, names); } finally {
+      if (names.some(n => !done.has(pid + '/' + n))) unsettled.add(pid); else unsettled.delete(pid);
+    }
+  }
+  async function readFiles(pid, names) {
     let changed = false;
     for (const n of names) {
       const key = pid + '/' + n;
@@ -125,8 +190,18 @@
       const raw = await S.readJSON(`${DIR}/${pid}/${n}`);
       if (!raw) continue; // unreadable right now: try again next time
       const id = n.slice(0, -5);
-      const shapeOk = raw.type === 'board' && raw.project === pid && raw.id === id && raw.userId === pn.userId && raw.ts === pn.ts;
+      const shapeOk = (raw.type === 'board' || raw.type === 'bprog') && raw.project === pid && raw.id === id && raw.userId === pn.userId && raw.ts === pn.ts;
       if (!shapeOk || !(await Y.verifyRaw(raw))) { done.add(key); continue; }
+      if (raw.type === 'bprog') {
+        done.add(key);
+        if (!Number.isFinite(raw.pct)) continue;
+        let pl = progs.get(pid);
+        if (!pl) progs.set(pid, pl = []);
+        pl.push({ id, pid, userId: raw.userId, ts: raw.ts, pct: Math.max(0, Math.min(100, Math.round(raw.pct))) });
+        pl.sort((a, b) => a.ts - b.ts || (a.id < b.id ? -1 : 1));
+        changed = true;
+        continue;
+      }
       // signer not known as an admin here (yet), e.g. this PC hasn't read the new workspace.json: re-check later
       if (!A.canAt(raw.userId, raw.kid, raw.ts, 'board.manage')) continue;
       const f = clean(raw);
@@ -174,18 +249,59 @@
     return out;
   }
 
+  /** Admin files and the members' progress files that count, merged in time order. Each step carries the
+   *  progress in force after it (`pct`), when progress was last set (`pctTs`, `pctBy`), when the project entered
+   *  its column (`colSince`) and when each member joined (`joined`). */
+  function timeline(list) {
+    const first = list[0];
+    if (!first) return [];
+    const recv = list.received ? list.received.ts : 0;
+    const ps = (progs.get(first.pid) || []).filter(q => q.ts >= first.ts);
+    const out = [];
+    let i = 0, j = 0, cur = null, pct = 0, pctTs = 0, pctBy = '', colSince = 0, joined = {};
+    while (i < list.length || j < ps.length) {
+      const r = list[i], q = ps[j];
+      if (r && (!q || r.ts <= q.ts)) {
+        i++;
+        if (!cur || r.pct !== pct) { pct = r.pct; pctTs = r.ts; pctBy = r.userId; }
+        if (!cur || r.col !== cur.col) colSince = r.ts;
+        const nj = {};
+        for (const m of r.members) nj[m] = cur && cur.members.includes(m) && joined[m] ? joined[m] : r.ts;
+        joined = nj;
+        cur = r;
+        out.push({ kind: 'rev', r, pct, pctTs, pctBy, colSince, joined });
+      } else {
+        j++;
+        const ok = cur && !cur.deleted && !cur.approved && !cur.completed && cur.members.includes(q.userId) && (!first.from || (recv && q.ts >= recv));
+        if (!ok) continue;
+        const was = pct;
+        pct = q.pct; pctTs = q.ts; pctBy = q.userId;
+        out.push({ kind: 'prog', q, was, pct, pctTs, pctBy, colSince, joined });
+      }
+    }
+    return out;
+  }
+  /** pid → its timeline (see above) */
+  const lines = new Map();
+
   /** Completed projects for the History tab, newest first (everyone's; B.completedList filters by board). */
   let finished = [];
   function rebuild() {
     B.projects.clear();
     valid.clear();
+    lines.clear();
     finished = [];
     // projects that don't come from a hand-off first, so hand-offs can be checked against them
     const order = Array.from(revs.keys()).sort((a, b) => ((revs.get(a)[0] || {}).from ? 1 : 0) - ((revs.get(b)[0] || {}).from ? 1 : 0));
     for (const pid of order) {
       const list = filterRevs(revs.get(pid), id => valid.get(id));
       valid.set(pid, list);
-      const cur = list[list.length - 1];
+      const tl = timeline(list);
+      lines.set(pid, tl);
+      const end = tl[tl.length - 1];
+      const last = list[list.length - 1];
+      // the progress in force can come from a member's file newer than the last admin file
+      const cur = last && end ? Object.assign({}, last, { pct: end.pct, pctTs: end.pctTs, pctBy: end.pctBy, colSince: end.colSince, joined: end.joined }) : last;
       if (!cur || cur.deleted) continue;
       const first = list[0];
       if (cur.completed) {
@@ -205,6 +321,13 @@
       const to = valid.get(p.handoff);
       if (to && to.received) B.projects.delete(pid);
     }
+    sealed.clear();
+    for (const [pid, list] of valid) {
+      const last = list[list.length - 1];
+      if (!last) continue;
+      const to = last.approved && last.handoff ? valid.get(last.handoff) : null;
+      if (last.completed || last.deleted || (to && to.received)) sealed.add(pid);
+    }
     finished.sort((a, b) => b.completed.ts - a.completed.ts);
   }
 
@@ -217,8 +340,13 @@
     if (!busy) busy = (async () => {
       if (!A.me || !Y.connected) return false;
       const pids = (await S.list(DIR, 'directory')).filter(n => PID_RE.test(n));
+      const sweep = Date.now() - lastSweep >= B.SWEEP_MS;
+      if (sweep) lastSweep = Date.now();
       let changed = false;
-      for (const pid of pids) { try { if (await readProject(pid)) changed = true; } catch (e) { console.warn('board', pid, e); } }
+      for (const pid of pids) {
+        if (!sweep && sealed.has(pid) && !unsettled.has(pid)) continue;
+        try { if (await readProject(pid)) changed = true; } catch (e) { console.warn('board', pid, e); }
+      }
       if (changed) { rebuild(); derive(); B.events.emit('change'); }
       return changed;
     })().finally(() => { busy = null; });
@@ -258,8 +386,14 @@
   B.history = function (pid) {
     const list = valid.get(pid) || [];
     const out = [];
-    let prev = null;
-    for (const r of list) {
+    let prev = null, prevPct = 0;
+    for (const step of lines.get(pid) || []) {
+      if (step.kind === 'prog') {
+        out.push({ ts: step.q.ts, userId: step.q.userId, text: step.pct === step.was ? `checked in: still ${step.pct}%` : `updated progress to ${step.pct}%` });
+        prevPct = step.pct;
+        continue;
+      }
+      const r = step.r;
       const what = [];
       if (!prev) what.push(r.from ? `approved it on ${A.teamName(r.from.team) || 'the other board'} and sent it here to ${B.colName(r.col)}` : `created it in ${B.colName(r.col)}`);
       else if (r.approved) what.push(`approved it and sent it to ${A.teamName(B.HANDOFF[r.team]) || 'the next board'}`);
@@ -272,7 +406,7 @@
         const added = r.members.filter(x => !prev.members.includes(x)), gone = prev.members.filter(x => !r.members.includes(x));
         if (added.length) what.push('assigned ' + added.map(A.name).join(', '));
         if (gone.length) what.push('removed ' + gone.map(A.name).join(', '));
-        if (r.pct !== prev.pct) what.push(`set progress to ${r.pct}%`);
+        if (r.pct !== prevPct) what.push(`set progress to ${r.pct}%`);
         if (r.deadline !== prev.deadline) what.push(r.deadline ? `set the deadline to ${r.deadline}` : 'cleared the deadline');
         if (r.by !== prev.by) what.push(`set the superior to ${A.name(r.by)}`);
         if (r.name !== prev.name) what.push(r.name ? `named it “${r.name}”` : 'cleared the project name');
@@ -281,7 +415,7 @@
         if (r.note !== prev.note) what.push(!r.note ? 'removed the note' : prev.note ? 'edited the note' : 'added a note');
       }
       if (what.length) out.push({ ts: r.ts, userId: r.userId, text: what.join(', ') });
-      prev = r;
+      prev = r; prevPct = step.pct;
     }
     return out.reverse();
   };
@@ -375,6 +509,58 @@
     locked(p);
     const { number, members, pct, deadline, by, name, note, prio, label, team, col, order } = p;
     return write(pid, { number, members, pct, deadline, by, name, note, prio, label, team, col, order, deleted: true });
+  };
+
+  /* ---- progress from members ---- */
+  /** Members of a project (and its board's admins) can set its progress, unless it's locked or waiting to be received. */
+  B.canProgress = p => !!p && !p.approved && !p.completed && !B.isPending(p) && (B.isMine(p) || B.canEdit(p.team));
+  /** Members write a small progress file; admins who aren't members save a full revision. */
+  B.setProgress = async function (pid, value) {
+    const p = B.get(pid);
+    if (!p) throw err('That project was deleted.');
+    locked(p);
+    const pct = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    if (!B.isMine(p)) {
+      if (!B.canEdit(p.team)) throw err('Only the project’s members and its board’s admins can change its progress.');
+      const { number, members, deadline, by, name, note, prio, label, team, col, order } = p;
+      return write(pid, { number, members, pct, deadline, by, name, note, prio, label, team, col, order, deleted: false });
+    }
+    if (!Y.connected) throw err('Lost access to the shared folder. Check the connection and try again.');
+    const ts = Math.max(Date.now(), (p.pctTs || 0) + 1, (p.updated || 0) + 1);
+    const id = `${ts}_${me()}_${U.rand(4)}`;
+    const raw = { v: 1, type: 'bprog', project: pid, id, userId: me(), ts, kid: A.me.signFp, pct };
+    raw.sig = await C.sign(A.me.priv.sign, raw);
+    await S.writeJSON(`${DIR}/${pid}/${id}.json`, raw);
+    done.add(`${pid}/${id}.json`);
+    let pl = progs.get(pid);
+    if (!pl) progs.set(pid, pl = []);
+    pl.push({ id, pid, userId: me(), ts, pct });
+    rebuild(); derive();
+    hint = Math.max(hint, ts);
+    Y.noteMyPost(HINT, ts);
+    B.events.emit('change');
+    return pid;
+  };
+  /** Since when the progress has waited for an update: the latest of the last update, entering In progress and
+   *  (for `uid`) joining the project. Null when no reminder applies (not In progress, at 100%, locked, not a member). */
+  B.progressSince = function (p, uid) {
+    if (!p || p.col !== 'progress' || p.pct >= 100 || p.approved || p.completed || B.isPending(p)) return null;
+    if (uid && !p.members.includes(uid)) return null;
+    return Math.max(p.pctTs || 0, p.colSince || 0, uid && p.joined ? p.joined[uid] || 0 : 0);
+  };
+  /** A day or more without a progress update on a project In progress. */
+  B.isStale = (p, uid, days = 1) => { const s = B.progressSince(p, uid); return s != null && B.workMs(s, Date.now()) >= days * B.REMIND_MS; };
+  /** Whole working days without a progress update (0 if no reminder applies). */
+  B.staleDays = (p, uid) => { const s = B.progressSince(p, uid); return s == null ? 0 : Math.floor(B.workMs(s, Date.now()) / B.REMIND_MS); };
+  /** Projects on this board that need a progress update: In progress, with members, no update for `days` working days. */
+  B.staleIn = (team, days = 1) => B.inTeam(team).filter(p => p.members.length && B.isStale(p, null, days));
+  /** Super admin: the days that don't count for reminders, besides weekends. */
+  B.saveHolidays = async function (list) {
+    const clean = U.uniq((list || []).map(s => String(s).trim()).filter(Boolean));
+    const bad = clean.filter(d => !DATE_RE.test(d) || isNaN(new Date(d + 'T00:00:00')));
+    if (bad.length) throw err(`Not a date: ${bad.join(', ')}. Use YYYY-MM-DD, one per line.`);
+    if (clean.length > 200) throw err('Up to 200 holidays.');
+    await A.saveWorkspace({ boardHolidays: clean.sort() });
   };
 
   /* ---- approval and hand-off (PICKUP → INPUT) ---- */
@@ -487,6 +673,46 @@
       }
     }
     for (const it of fresh) notes.set(it.id, it);
+    // reminders: one per project of mine that has gone a working day or more without a progress update
+    const reminders = [];
+    const now = Date.now();
+    for (const p of B.projects.values()) {
+      const since = B.progressSince(p, me());
+      if (since == null || !B.canSee(p.team)) continue;
+      const n = Math.floor(B.workMs(since, now) / B.REMIND_MS);
+      if (n < 1) continue;
+      const it = { id: `rm:${p.pid}:${since}:${n}`, type: 'remind', days: n, pid: p.pid, number: p.number, name: p.name, prio: p.prio, team: p.team,
+        actor: p.pctBy, by: p.by, deadline: p.deadline, pct: p.pct, ts: Math.min(now, B.addWork(since, n * B.REMIND_MS)) };
+      notes.set(it.id, it);
+      reminders.push(it);
+    }
+    // admins: one summary a working day per board they manage, listing projects still not updated after DIGEST_DAYS
+    const today = B.localYmd(now);
+    const at = new Date(now); at.setHours(B.DIGEST_HOUR, 0, 0, 0);
+    if (now >= at.getTime() && B.isWorkDay(now)) {
+      for (const t of B.boards()) {
+        if (!B.canEdit(t.id)) continue;
+        const list = B.staleIn(t.id, B.DIGEST_DAYS);
+        if (!list.length) continue;
+        const it = { id: `dg:${t.id}:${today}`, type: 'digest', team: t.id, pids: list.map(p => p.pid), numbers: list.map(p => p.number), count: list.length, actor: '', ts: at.getTime() };
+        notes.set(it.id, it);
+        reminders.push(it);
+      }
+    }
+    remindKey = reminders.map(it => it.id + (it.count ? ':' + it.count : '')).join('|');
+    if (ready) {
+      // each reminder and summary pops up once; this PC remembers it, so a reload doesn't repeat it
+      for (const it of reminders) {
+        if (popped.has(it.id) || remindPopped.includes(it.id)) continue;
+        popped.add(it.id);
+        remindPopped = remindPopped.concat(it.id).slice(-200);
+        U.ls.set('boardRemindPopped', remindPopped);
+        if (SC.notify && SC.notify.allow('board') && SC.app && SC.app.notify) {
+          const d = B.describe(it);
+          SC.app.notify({ title: d.title, body: d.sub, tag: it.type === 'digest' ? 'b-dg-' + it.team : 'b-rm-' + it.pid, onClick: () => B.events.emit('open', it) });
+        }
+      }
+    }
     if (!ready) { fresh.forEach(it => popped.add(it.id)); return; }
     for (const it of fresh) {
       if (popped.has(it.id)) continue;
@@ -498,12 +724,20 @@
     }
   }
 
+  /** Reminder ids now showing (to spot a change on the clock tick), and the ones this PC has popped up already. */
+  let remindKey = '', remindPopped = [];
+
   /** Plain-text title and sub-line for a board notification. */
   B.describe = function (it) {
     const who = A.name(it.actor);
     const due = it.deadline ? ` · due ${U.formatDateTime(new Date(it.deadline + 'T00:00:00').getTime()).replace(/ at .*$/, '')}` : '';
     const nm = it.name ? ` · ${it.name}` : '';
     const grp = it.team && A.teamName(it.team) ? ` · ${A.teamName(it.team)} board` : '';
+    if (it.type === 'digest') {
+      const shown = it.numbers.slice(0, 4).join(', ') + (it.count > 4 ? ` and ${it.count - 4} more` : '');
+      return { title: `${it.count} ${it.count === 1 ? 'project needs' : 'projects need'} a progress update`, sub: `${A.teamName(it.team) || 'Your'} board: ${shown}. No update for ${B.DIGEST_DAYS}+ working days, though the members were reminded.` };
+    }
+    if (it.type === 'remind') return { title: `Update the progress of ${it.number}${nm}`, sub: `No progress update for ${it.days === 1 ? 'a working day' : it.days + ' working days'}. It’s at ${it.pct}%. Set the progress, or save the same value if nothing changed${due}.` };
     if (it.type === 'assigned') return { title: `New project ${it.number}${nm}`, sub: `${it.prio === 1 ? 'High priority · ' : ''}Assigned to you${grp ? ' on the' + grp.slice(2) : ''} by ${A.name(it.by)}${it.by !== it.actor ? ` (added by ${who})` : ''}${due}` };
     if (it.type === 'approved') return { title: `${it.number}${nm} was approved`, sub: `Approved by ${who} and sent to the ${A.teamName(it.to) || 'next'} board.` };
     if (it.type === 'handoff') return { title: `New from ${A.teamName(it.fromTeam) || 'another board'}: ${it.number}${nm}`, sub: `${it.prio === 1 ? 'High priority · ' : ''}Approved by ${who}. Open it in Review and click Receive${due}.` };
@@ -537,21 +771,35 @@
   B.start = function () {
     B.stop();
     startTs = Date.now();
+    remindPopped = U.ls.get('boardRemindPopped', []);
+    if (!Array.isArray(remindPopped)) remindPopped = [];
     unsub = [
       Y.events.on('presence', onPresence),
       Y.events.on('started', () => { B.refresh().catch(e => console.warn('board', e)).finally(() => { ready = true; B.events.emit('change'); }); }),
-      A.events.on('workspace', () => { if (ready) { rebuild(); B.events.emit('change'); B.refresh().catch(() => {}); } }),
+      A.events.on('workspace', () => { if (ready) { rebuild(); derive(); B.events.emit('change'); B.refresh().catch(() => {}); } }),
       A.events.on('users', () => { if (ready) { rebuild(); B.events.emit('change'); } }),
     ];
-    timer = setInterval(() => { if (ready && !(Y.hiddenSince && Date.now() - Y.hiddenSince > 5 * 60000)) B.refresh().catch(e => console.warn('board', e)); }, 30000);
+    timer = setInterval(() => {
+      if (!ready) return;
+      B.tick();
+      if (!(Y.hiddenSince && Date.now() - Y.hiddenSince > 5 * 60000)) B.refresh().catch(e => console.warn('board', e));
+    }, 30000);
   };
   B.stop = function () {
     unsub.forEach(f => f()); unsub = [];
     clearInterval(timer);
-    revs.clear(); done.clear(); B.projects.clear(); notes.clear(); popped.clear();
+    revs.clear(); progs.clear(); lines.clear(); done.clear(); B.projects.clear(); notes.clear(); popped.clear();
+    remindKey = ''; unsettled.clear(); sealed.clear(); lastSweep = 0;
     hint = 0; ready = false; busy = null;
   };
   B.ready = () => ready;
+  /** Reminders and the admins' summary depend on the clock as well as on new files: the 30-second timer calls this. */
+  B.tick = function () {
+    if (!ready) return;
+    const k = remindKey;
+    derive();
+    if (remindKey !== k) B.events.emit('change');
+  };
 
   SC.board = B;
 })(typeof window !== 'undefined' ? window : globalThis);

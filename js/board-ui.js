@@ -9,7 +9,7 @@
   const h = UI.h, icon = UI.icon;
   /** @namespace SC.boardView */
   const V = {};
-  const st = { team: '', q: '', mine: false, label: '', prio: 0, els: null, hooks: { profile: () => {}, openBoard: () => {} } };
+  const st = { team: '', q: '', mine: false, label: '', prio: 0, stale: false, els: null, hooks: { profile: () => {}, openBoard: () => {} } };
   const meId = () => A.me.id;
 
   /** js/chat.js passes how to open a profile and how to switch to the board. */
@@ -34,6 +34,7 @@
     if (st.mine && !B.isMine(p)) return false;
     if (st.label && p.label !== st.label) return false;
     if (st.prio && p.prio !== st.prio) return false;
+    if (st.stale && !(p.members.length && B.isStale(p))) return false;
     if (!st.q) return true;
     const q = st.q.toLowerCase();
     return p.number.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.members.some(id => A.name(id).toLowerCase().includes(q)) || A.name(p.by).toLowerCase().includes(q);
@@ -59,11 +60,14 @@
     const u = A.users.get(id);
     return h('span', { class: 'bd-ini', title: title || A.name(id), style: { background: u ? A.avatarColor(u.color) : '#E2E8F0' } }, initials(A.name(id)));
   }
-  function memberChips(ids, max = 3) {
-    const shown = ids.slice(0, max);
-    return h('div', { class: 'bd-members' },
-      shown.map(id => h('span', { class: 'bd-member' + (id === meId() ? ' me' : '') }, UI.avatar(A.users.get(id), 20), h('span', { class: 'nm' }, id === meId() ? 'You' : A.name(id)))),
-      ids.length > max ? h('span', { class: 'bd-more', title: ids.slice(max).map(A.name).join(', ') }, '+' + (ids.length - max)) : null);
+  /** Members as overlapping avatars (you first), with +N past `max`. Hover shows every name. */
+  function memberStack(ids, max = 4) {
+    const sorted = ids.includes(meId()) ? [meId()].concat(ids.filter(id => id !== meId())) : ids;
+    const shown = sorted.slice(0, max);
+    const names = sorted.map(id => id === meId() ? 'You' : A.name(id)).join(', ');
+    return h('span', { class: 'bd-stack', title: 'Members: ' + names },
+      shown.map(id => h('span', { class: 'bd-stack-av' + (id === meId() ? ' me' : '') }, UI.avatar(A.users.get(id), 22))),
+      sorted.length > max ? h('span', { class: 'bd-stack-more' }, '+' + (sorted.length - max)) : null);
   }
 
   /* ================= the board ================= */
@@ -110,7 +114,9 @@
     const chip = (on, label, cls, fn) => h('button', { type: 'button', class: 'bd-fchip' + (cls ? ' ' + cls : ''), 'aria-pressed': String(on), onclick: fn }, label);
     UI.set(e.filters,
       B.labelsFor(st.team).filter(l => l.id !== 'none').map(l => chip(st.label === l.id, l.name, 'bd-lab-' + l.id, () => { st.label = st.label === l.id ? '' : l.id; draw(); })),
-      chip(st.prio === 1, 'High priority', 'bd-p1', () => { st.prio = st.prio === 1 ? 0 : 1; draw(); }));
+      chip(st.prio === 1, 'High priority', 'bd-p1', () => { st.prio = st.prio === 1 ? 0 : 1; draw(); }),
+      // projects In progress that went a working day or more without a progress update
+      (n => n || st.stale ? chip(st.stale, `Needs update (${n})`, 'bd-stale-chip', () => { st.stale = !st.stale; draw(); }) : null)(B.staleIn(st.team).length));
     const all = B.inTeam(st.team);
     const doneN = all.filter(p => p.col === 'done').length;
     e.summary.textContent = all.length ? `${doneN} of ${all.length} done` : '';
@@ -150,7 +156,7 @@
    *  tooltip, which opens under the mouse pointer and hides part of the text). */
   function noteTag(note) {
     if (!note) return null;
-    return h('span', { class: 'bd-note-tag', 'data-note': note }, icon('file'), 'Note');
+    return h('span', { class: 'bd-note-tag', 'data-note': note, 'aria-label': 'Note' }, icon('file'));
   }
   let notePop = null;
   function hideNote() { if (notePop) { notePop.remove(); notePop = null; } }
@@ -188,18 +194,30 @@
     const approveBtn = B.canApprove(p) ? h('button', { class: 'btn btn-sm bd-approve-btn', type: 'button', 'data-approve': p.pid }, icon('check'), `Approve · send to ${shortTeam(B.handoffTo(p.team))}`) : null;
     const completeBtn = B.canComplete(p) ? h('button', { class: 'btn btn-sm bd-approve-btn', type: 'button', 'data-complete': p.pid }, icon('check'), 'Confirm complete') : null;
     const resendBtn = B.needsResend(p) ? h('button', { class: 'btn btn-sm', type: 'button', 'data-resend': p.pid, title: `The copy didn’t reach the ${A.teamName(B.handoffTo(p.team))} board` }, icon('refresh'), 'Send again') : null;
-    const fromLine = p.from ? h('div', { class: 'bd-from' }, icon('reply'), `From ${shortTeam(p.from.team)} · approved by ${A.name(p.createdBy)}`) : null;
+    const sub = [p.name, p.from ? `from ${shortTeam(p.from.team)}` : ''].filter(Boolean).join(' · ');
+    const subTitle = p.from ? `${p.name ? p.name + ' · ' : ''}From ${A.teamName(p.from.team)}, approved by ${A.name(p.createdBy)}` : p.name;
+    // members set the progress right on the card; a day without an update gets an "Update" nudge
+    const canPct = mine && B.canProgress(p);
+    const stale = canPct && B.isStale(p, meId());
+    const pctTitle = p.pctTs ? `${p.pct}% · last set by ${p.pctBy === meId() ? 'you' : A.name(p.pctBy)} ${U.relTime(p.pctTs)}` : `${p.pct}%`;
+    const prog = canPct
+      ? h('button', { type: 'button', class: 'bd-prog-btn' + (stale ? ' stale' : ''), 'data-progress': p.pid, title: pctTitle + ' · click to update', 'aria-label': `Update progress of ${p.number}, now ${p.pct}%` + (stale ? ', not updated for a day' : '') },
+        progressBar(p.pct, p.col), stale ? h('span', { class: 'bd-stale' }, 'Update') : null)
+      : h('div', { title: pctTitle }, progressBar(p.pct, p.col));
+    const unassigned = pending ? 'Receive to assign' : 'Unassigned';
     return h('div', { class: 'bd-card' + (mine ? ' mine' : '') + delay + (p.approved ? ' approved' : '') + (B.isSent(p) ? ' sent' : '') + (pending ? ' pending' : ''), 'data-pid': p.pid, tabindex: '0', role: 'button', 'aria-label': label + (p.approved ? ` Approved by ${A.name(p.approved.by)}.` : '') + (p.from ? ` From ${A.teamName(p.from.team)}.` : ''), draggable: B.canEdit(st.team) && !p.approved && !pending ? 'true' : null },
       h('div', { class: 'bd-card-top' },
-        h('div', { class: 'bd-title' }, h('span', { class: 'bd-num' }, p.number), p.name ? h('span', { class: 'bd-name' }, p.name) : null),
+        h('div', { class: 'bd-title' }, h('span', { class: 'bd-num' }, p.number), sub ? h('span', { class: 'bd-name', title: subTitle }, p.from ? icon('reply') : null, h('span', { class: 'bd-name-t' }, sub)) : null),
         p.label && p.label !== 'none' ? h('span', { class: 'bd-label bd-lab-' + p.label }, B.labelName(p.label)) : null),
-      fromLine,
-      p.prio !== 2 || p.note ? h('div', { class: 'bd-tags' }, p.prio !== 2 ? prioTag(p.prio) : null, noteTag(p.note)) : null,
-      p.members.length ? memberChips(p.members) : h('div', { class: 'bd-unassigned' }, icon('users'), pending ? 'Receive it to assign members' : B.canEdit(p.team) ? 'Not assigned yet · click to assign' : 'Not assigned yet'),
-      progressBar(p.pct, p.col),
+      prog,
       h('div', { class: 'bd-foot' },
         dl ? h('span', { class: 'bd-due ' + dl.tone, title: dl.title }, icon('calendar'), dl.text) : h('span', { class: 'bd-due none' }, 'No deadline'),
-        h('span', { class: 'bd-by' }, initialCircle(p.by, 'Assigned by ' + A.name(p.by)))),
+        p.prio !== 2 ? prioTag(p.prio) : null, noteTag(p.note),
+        h('span', { class: 'bd-foot-people' },
+          p.members.length ? memberStack(p.members)
+            : B.canEdit(p.team) && !pending && !p.approved ? h('button', { type: 'button', class: 'bd-unassigned bd-assign-btn', 'data-assign': p.pid, title: 'Assign members', 'aria-label': `Assign members to ${p.number}` }, icon('users'), unassigned)
+              : h('span', { class: 'bd-unassigned', title: 'No members yet' }, icon('users'), unassigned),
+          initialCircle(p.by, 'Assigned by ' + A.name(p.by)))),
       approvedLine, pendingLine, approveBtn || resendBtn || receiveBtn || completeBtn ? h('div', { class: 'bd-card-actions' }, approveBtn, resendBtn, receiveBtn, completeBtn) : null);
   }
   /** INPUT admin takes a project sent from PICKUP, then picks its members. */
@@ -220,6 +238,10 @@
     if (cp) { e.stopPropagation(); V.completeDialog(cp.dataset.complete); return; }
     const rc = e.target.closest('[data-receive]');
     if (rc) { e.stopPropagation(); receive(rc, rc.dataset.receive); return; }
+    const as = e.target.closest('[data-assign]');
+    if (as) { e.stopPropagation(); assignPopover(as, as.dataset.assign); return; }
+    const pg = e.target.closest('[data-progress]');
+    if (pg) { e.stopPropagation(); V.progressDialog(pg.dataset.progress); return; }
     const rs = e.target.closest('[data-resend]');
     if (rs) { e.stopPropagation(); UI.busy(rs, null, async () => { await B.resendHandoff(rs.dataset.resend); UI.toast('Sent', 'ok'); }); return; }
     const c = e.target.closest('.bd-card');
@@ -291,6 +313,75 @@
       B.move(pid, col, order).then(() => { if (p.col !== col) UI.toast(`${p.number} moved to ${B.colName(col)}`, 'ok'); }).catch(ex => UI.toast(ex.message, 'error'));
     });
   }
+
+  /* ================= progress (members) ================= */
+
+  /** "Last set by Juan 3 hours ago", or "Not updated yet". */
+  function pctWhen(p) {
+    if (!p.pctTs) return 'Not updated yet';
+    return `Last set by ${p.pctBy === meId() ? 'you' : A.name(p.pctBy)} ${U.relTime(p.pctTs)}`;
+  }
+
+  /** A member sets the project's progress. Saving the same value counts as a check-in for the daily reminder. */
+  V.progressDialog = function (pid) {
+    const p = B.get(pid);
+    if (!p) { UI.toast('That project was deleted.'); return; }
+    if (!B.canProgress(p)) { UI.toast('Only the project’s members can update its progress.', 'error'); return; }
+    const err = h('div', { class: 'form-error hidden', role: 'alert' });
+    let value = p.pct;
+    const out = h('output', { class: 'bd-pct-out bd-pct-big', for: 'bd-pg' });
+    const range = h('input', { type: 'range', id: 'bd-pg', min: '0', max: '100', step: '5', value: String(value), class: 'bd-range', 'aria-label': 'Progress' });
+    const quick = h('div', { class: 'bd-quick', role: 'group', 'aria-label': 'Quick values' });
+    const save = h('button', { class: 'btn btn-primary' }, icon('check'));
+    const sync = () => {
+      out.textContent = value + '%';
+      range.value = String(value);
+      range.style.setProperty('--v', value + '%');
+      UI.set(quick, [0, 25, 50, 75, 100].map(v => h('button', { type: 'button', class: 'bd-fchip', 'aria-pressed': String(value === v), onclick: () => { value = v; sync(); } }, v + '%')));
+      UI.set(save, icon('check'), value === p.pct ? `Still ${value}%` : `Save ${value}%`);
+    };
+    range.addEventListener('input', () => { value = Number(range.value); sync(); });
+    sync();
+    save.addEventListener('click', () => UI.busy(save, null, async () => {
+      await B.setProgress(pid, value);
+      m.close();
+      UI.toast(value === p.pct ? `${p.number}: checked in at ${value}%` : `${p.number} is at ${value}% now`, 'ok');
+    }, err));
+    const stale = B.isStale(p, meId());
+    const m = UI.modal({ title: `Progress · ${p.number}`, cls: 'bd-pg-dlg', body: [err,
+      p.name ? h('div', { class: 'bd-view-name' }, p.name) : null,
+      stale ? h('div', { class: 'bd-pg-nudge' }, icon('clock'), 'No update for a day or more. Set the progress, or save the same value if nothing changed.') : null,
+      h('div', { class: 'bd-range-row' }, range, out),
+      quick,
+      h('div', { class: 'hint' }, pctWhen(p) + '. Everyone on the project sees it right away.')],
+    foot: [h('button', { class: 'btn', onclick: () => m.close() }, 'Cancel'), save] });
+    setTimeout(() => range.focus(), 30);
+  };
+
+  /** Admins: pick the members of an unassigned project right from its card. */
+  function assignPopover(anchor, pid) {
+    const p = B.get(pid);
+    if (!p || !B.canEdit(p.team)) return;
+    const err = h('div', { class: 'form-error hidden', role: 'alert' });
+    const picker = memberPicker([], p.team);
+    const save = h('button', { class: 'btn btn-primary btn-sm' }, icon('check'), 'Assign');
+    save.addEventListener('click', () => UI.busy(save, null, async () => {
+      const members = picker.value();
+      if (!members.length) throw new Error('Type @ and pick at least one person.');
+      await B.update(pid, Object.assign({}, p, { members }));
+      pop.close();
+      UI.toast(`${p.number}: ${members.length === 1 ? A.name(members[0]) + ' was' : members.length + ' members were'} assigned and notified.`, 'ok');
+    }, err));
+    const pop = UI.popover(anchor, [
+      h('div', { class: 'bd-assign-head' }, h('b', null, `Assign ${p.number}`), h('span', { class: 'muted' }, ` · ${A.teamName(p.team)}`)),
+      err, picker.el,
+      h('div', { class: 'bd-assign-foot' }, h('button', { class: 'btn btn-sm', onclick: () => pop.close() }, 'Cancel'), save)],
+    { cls: 'bd-assign-pop', label: `Assign members to ${p.number}` });
+    setTimeout(() => picker.focus(), 0);
+  }
+
+  /** Open the board showing only the projects that need a progress update (from the admins' summary). */
+  V.showStale = function () { st.stale = true; st.mine = false; st.label = ''; st.prio = 0; st.q = ''; if (st.els) st.els.q.value = ''; draw(); };
 
   /* ================= project dialog ================= */
 
@@ -367,7 +458,8 @@
       h('div', { class: 'field' }, h('label', { for: picker.inputId }, 'Members', memReq), picker.el, memHint,
         h('div', { class: 'hint' }, `Type @ and a name from ${A.teamName(team)}. Only people in this group can be on its board. Each member gets a board notification when they’re assigned, and again when the project moves to Checking or Done.`)),
       h('div', { class: 'field' }, h('span', { class: 'label' }, 'Status'), seg),
-      h('div', { class: 'field' }, h('label', { for: 'bd-pct' }, 'Progress'), h('div', { class: 'bd-range-row' }, pct, pctOut)),
+      h('div', { class: 'field' }, h('label', { for: 'bd-pct' }, 'Progress'), h('div', { class: 'bd-range-row' }, pct, pctOut),
+        p ? h('div', { class: 'hint' }, pctWhen(p) + '. Members can update it themselves.') : null),
       h('div', { class: 'bd-two' },
         h('div', { class: 'field' }, h('label', { for: 'bd-due' }, 'Deadline'), due),
         h('div', { class: 'field' }, h('label', { for: 'bd-by' }, 'Assigned by (superior)'), by)),
@@ -388,7 +480,9 @@
         h('span', { class: 'label' }, 'Priority'), h('span', null, prioTag(p.prio, true)),
         h('span', { class: 'label' }, 'Label'), h('span', null, p.label && p.label !== 'none' ? h('span', { class: 'bd-label bd-lab-' + p.label }, B.labelName(p.label)) : h('span', { class: 'muted' }, 'None')),
         h('span', { class: 'label' }, 'Status'), h('span', null, h('span', { class: 'bd-status bd-c-' + p.col }, h('span', { class: 'bd-dot' }), B.colName(p.col))),
-        h('span', { class: 'label' }, 'Progress'), progressBar(p.pct, p.col),
+        h('span', { class: 'label' }, 'Progress'), h('div', { class: 'bd-view-prog' }, progressBar(p.pct, p.col),
+          h('div', { class: 'bd-view-prog-row' }, h('span', { class: 'muted' }, pctWhen(p)),
+            B.isMine(p) && B.canProgress(p) ? h('button', { class: 'btn btn-sm' + (B.isStale(p, meId()) ? ' btn-primary' : ''), onclick: () => { vm.close(); V.progressDialog(p.pid); } }, icon('edit'), 'Update progress') : null)),
         h('span', { class: 'label' }, 'Deadline'), h('span', { class: dl ? 'bd-due ' + dl.tone : 'muted' }, dl ? [icon('calendar'), dl.text] : 'No deadline'),
         h('span', { class: 'label' }, 'Assigned by'), h('span', null, person(p.by)),
         h('span', { class: 'label' }, 'Members'), p.members.length ? h('div', { class: 'bd-people' }, p.members.map(person)) : h('span', { class: 'muted' }, 'Not assigned yet'),
@@ -397,7 +491,7 @@
         p.note ? [h('span', { class: 'label' }, 'Note'), h('div', { class: 'bd-view-note' }, p.note)] : null),
       h('p', { class: 'muted', style: { fontSize: '13px' } }, p.approved ? `Approved projects are locked. It was sent to the ${A.teamName(B.handoffTo(p.team))} board and leaves this board once one of its admins receives it.`
         : B.isPending(p) ? `Sent from ${A.teamName(p.from.team)}. An admin of ${A.teamName(p.team)} receives it, then assigns the members.`
-        : 'Only admins can change projects. Ask ' + A.name(p.by) + ' if something needs updating.'),
+        : (B.isMine(p) ? 'You can update the progress. ' : '') + 'Only admins can change the rest. Ask ' + A.name(p.by) + ' if something needs updating.'),
       B.canReceive(p) ? h('button', { class: 'btn btn-primary', onclick: e => { const b = e.currentTarget; vm.close(); receive(b, p.pid); } }, icon('download'), `Receive ${p.number}`) : null,
       B.needsResend(p) ? h('button', { class: 'btn', onclick: e => UI.busy(e.currentTarget, null, async () => { await B.resendHandoff(p.pid); UI.toast('Sent', 'ok'); }) }, icon('refresh'), `Send to ${A.teamName(B.handoffTo(p.team))} again`) : null,
       historyBlock(p.pid)] });
@@ -515,7 +609,7 @@
     const list = h('div', { class: 'notif-list', role: 'list' });
     const search = h('input', { class: 'input bd-hist-search', type: 'search', placeholder: 'Search number, name or person', 'aria-label': 'Search history' });
     search.addEventListener('input', () => { q = search.value.trim().toLowerCase(); drawList(); });
-    const ICON_OF = { assigned: ['review', 'board'], handoff: ['progress', 'board'], approved: ['done', 'check'], received: ['done', 'check'], completed: ['done', 'check'] };
+    const ICON_OF = { digest: ['review', 'alert'], remind: ['review', 'clock'], assigned: ['review', 'board'], handoff: ['progress', 'board'], approved: ['done', 'check'], received: ['done', 'check'], completed: ['done', 'check'] };
     function draw() {
       const n = B.completedList().length;
       UI.set(tabs,
@@ -534,7 +628,7 @@
         const p = B.get(it.pid);
         const unread = wasUnread.has(it.id) || B.isUnread(it);
         const [col, ic] = ICON_OF[it.type] || [it.type, 'check'];
-        const now = p ? `Now in ${B.colName(p.col)} · ${p.pct}%` : B.getCompleted(it.pid) ? 'Complete · in History' : it.type === 'received' ? `On the ${A.teamName(it.team)} board` : 'Deleted from the board';
+        const now = it.type === 'digest' ? (n => n ? `${n} still need${n === 1 ? 's' : ''} an update · click to see them` : 'All updated now')(B.staleIn(it.team, B.DIGEST_DAYS).length) : p ? `Now in ${B.colName(p.col)} · ${p.pct}%` : B.getCompleted(it.pid) ? 'Complete · in History' : it.type === 'received' ? `On the ${A.teamName(it.team)} board` : 'Deleted from the board';
         return h('div', { class: 'notif-row' + (unread ? ' unread' : ''), role: 'listitem', tabindex: '0',
           onclick: () => go(it), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) go(it); } },
         h('span', { class: 'avatar ann-avatar bd-n-ic bd-c-' + col, style: { width: '36px', height: '36px' } }, icon(ic)),
@@ -580,12 +674,13 @@
         expanded ? h('ol', { class: 'bd-hist-steps' }, steps) : null);
     }
     function go(it) {
+      if (it.type === 'digest') { m.close(); if (B.canSee(it.team)) { st.hooks.openBoard(it.team); setTimeout(V.showStale, 50); } return; }
       if (it.type === 'completed' || (!B.get(it.pid) && B.getCompleted(it.pid))) { tab = 'history'; open = it.pid; draw(); return; }
       m.close();
       const p = B.get(it.pid);
       if (it.type === 'received') { UI.toast(`${it.number} is on the ${A.teamName(it.team)} board now.`); return; }
       if (p && B.canSee(p.team)) st.hooks.openBoard(p.team);
-      if (p) setTimeout(() => V.projectDialog(it.pid), 50); else UI.toast('That project was deleted.');
+      if (p) setTimeout(() => (it.type === 'remind' && B.canProgress(p) ? V.progressDialog : V.projectDialog)(it.pid), 50); else UI.toast('That project was deleted.');
     }
     const unsub = B.events.on('change', draw);
     const m = UI.modal({ title: 'Board notifications', cls: 'mid notif-dlg', body: [tabs, tools, list],

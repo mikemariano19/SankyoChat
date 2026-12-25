@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sankyo Chat — board tests</title>
+<!-- Tests for the project board rules in js/board.js: who may change a project, member progress, reminders,
+     working days, the admins' summary and skipped folders. Open this file in Edge or Chrome (double-click works).
+     It uses a pretend shared folder in memory and never touches the real data folder.
+     Run it before making an update package. Not part of the update package (the updater only ships its allowlist). -->
+<style>
+  body { font: 14px/1.45 system-ui, "Segoe UI", sans-serif; margin: 24px; color: #1f2937; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  #sum { font-weight: 700; margin: 8px 0 16px; }
+  #sum.ok { color: #15803d; } #sum.bad { color: #dc2626; }
+  ol { padding-left: 22px; } li { margin: 3px 0; }
+  .ok::marker { color: #15803d; } .bad { color: #dc2626; }
+  .why { display: block; font-size: 12.5px; color: #6b7280; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Project board tests</h1>
+<div id="sum">Running…</div>
+<ol id="out"></ol>
+
+<script src="../js/util.js"></script>
+<script>
+/* ---- stand-ins for the shared folder, signing, accounts and sync ---- */
+(function () {
+  const SC = window.SC, U = SC.util;
+  const fs = new Map();
+  const T = window.T = { fs, lists: 0, now: Date.now() };
+  SC.store = {
+    async list(dir, kind) {
+      T.lists++;
+      const pre = dir + '/', out = new Set();
+      for (const k of fs.keys()) if (k.startsWith(pre)) {
+        const rest = k.slice(pre.length), i = rest.indexOf('/');
+        if (kind === 'directory' && i > 0) out.add(rest.slice(0, i));
+        if (kind === 'file' && i < 0) out.add(rest);
+      }
+      return Array.from(out);
+    },
+    async readJSON(p) { return fs.has(p) ? JSON.parse(fs.get(p)) : null; },
+    async writeJSON(p, v) { fs.set(p, JSON.stringify(v)); },
+  };
+  SC.crypto = { sign: async () => 'sig' };
+  const users = new Map([
+    ['adm1', { id: 'adm1', name: 'Admin Input', team: 't2', admin: true }],
+    ['pk01', { id: 'pk01', name: 'Admin Pickup', team: 't1', admin: true }],
+    ['mem1', { id: 'mem1', name: 'Member One', team: 't2' }],
+    ['mem2', { id: 'mem2', name: 'Member Two', team: 't2' }],
+    ['out1', { id: 'out1', name: 'Not On It', team: 't2' }],
+    ['pkm1', { id: 'pkm1', name: 'Pickup Member', team: 't1' }],
+  ]);
+  const meIs = () => users.get(SC.account.me.id) || {};
+  SC.account = {
+    me: null, users, ws: { adminId: 'zzzz', boardHolidays: [] }, events: U.emitter(),
+    teamList: () => [{ id: 't1', name: 'PICKUP GROUP' }, { id: 't2', name: 'INPUT GROUP' }],
+    teamName: t => ({ t1: 'PICKUP GROUP', t2: 'INPUT GROUP' })[t] || '',
+    teamOf: id => (users.get(id) || {}).team || '',
+    isOwner: () => false,
+    can: (perm, o) => !!meIs().admin && (!o || !o.team || o.team === meIs().team),
+    canAt: id => !!(users.get(id) || {}).admin,
+    ownGroupOnly: () => true,
+    roleScopeAt: () => '',
+    name: id => (users.get(id) || { name: '?' }).name,
+    activeUsers: () => Array.from(users.values()),
+    isUserAdmin: id => !!(users.get(id) || {}).admin,
+    userCan: id => !!(users.get(id) || {}).admin,
+    isRemoved: () => false,
+    async saveWorkspace(patch) { Object.assign(SC.account.ws, patch); SC.account.events.emit('workspace'); },
+  };
+  SC.sync = { connected: true, events: U.emitter(), presence: new Map(), verifyRaw: async raw => raw.sig === 'sig', noteMyPost() {}, boardRead: () => 0, markBoardRead: () => false, hiddenSince: 0 };
+  SC.notify = { allow: () => true };
+  T.popups = [];
+  SC.app = { notify: o => T.popups.push(o.title) };
+  // a pretend clock: tests set T.now
+  const realNow = Date.now;
+  Date.now = () => T.now;
+  T.realNow = realNow;
+  T.as = id => { SC.account.me = { id, signFp: 'fp', priv: { sign: null } }; };
+  try { localStorage.removeItem('sc.boardRemindPopped'); } catch (e) { /* file:// may block it */ }
+})();
+</script>
+<script src="../js/board.js"></script>
+<script>
+(async function () {
+  const SC = window.SC, B = SC.board, A = SC.account, Y = SC.sync, T = window.T;
+  const HOUR = 3600e3, DAY = 24 * HOUR;
+  /** Local time, e.g. at('2027-01-11', 10) = Monday 11 Jan 2027, 10:00 on this PC. */
+  const at = (ymd, hour = 0, min = 0) => { const d = new Date(ymd + 'T00:00:00'); d.setHours(hour, min, 0, 0); return d.getTime(); };
+  const MON = '2027-01-11', TUE = '2027-01-12', WED = '2027-01-13', FRI = '2027-01-08';
+
+  async function fresh(who = 'adm1', when = at(MON, 10)) {
+    B.stop(); T.fs.clear(); T.popups.length = 0; A.ws.boardHolidays = [];
+    try { localStorage.removeItem('sc.boardRemindPopped'); } catch (e) { /* ignore */ }
+    T.now = when; T.as(who);
+    B.start(); Y.events.emit('started');
+    await new Promise(r => setTimeout(r, 0));
+    for (let i = 0; i < 50 && !B.ready(); i++) await new Promise(r => setTimeout(r, 5));
+  }
+  /** Re-read everything from the pretend folder, as another PC would see it. */
+  async function reload(who) { const now = T.now; if (who) T.as(who); B.stop(); B.start(); T.now = now; Y.events.emit('started'); for (let i = 0; i < 50 && !B.ready(); i++) await new Promise(r => setTimeout(r, 5)); }
+  const mk = (o = {}) => B.create(Object.assign({ team: 't2', number: 'P-' + Math.random().toString(36).slice(2, 7), label: 'input', members: [], by: 'adm1' }, o));
+  /** A file someone wrote straight into the folder, bypassing the app. */
+  function forge(pid, userId, fields, ts = T.now) {
+    const id = `${ts}_${userId}_${Math.random().toString(36).slice(2, 6).padEnd(4, 'x')}`;
+    T.fs.set(`board/${pid}/${id}.json`, JSON.stringify(Object.assign({ v: 1, project: pid, id, userId, ts, kid: 'fp', sig: 'sig' }, fields)));
+  }
+  const fullRev = (p, extra) => Object.assign({ type: 'board', number: p.number, members: p.members, pct: p.pct, deadline: p.deadline, by: p.by, name: p.name, note: p.note, prio: p.prio, label: p.label, team: p.team, col: p.col, order: p.order, deleted: false }, extra);
+  const reminders = () => B.notifications().filter(n => n.type === 'remind');
+  const digests = () => B.notifications().filter(n => n.type === 'digest');
+
+  const tests = [];
+  const test = (name, fn) => tests.push({ name, fn });
+  const eq = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what || 'value'}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`); };
+  const rejects = async (fn, what) => { try { await fn(); } catch (e) { return e.message; } throw new Error(`${what} was allowed`); };
+
+  /* ---- who may change progress ---- */
+  test('A member sets the progress of their project', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; T.as('mem1');
+    await B.setProgress(pid, 40);
+    eq(B.get(pid).pct, 40, 'pct'); eq(B.get(pid).pctBy, 'mem1', 'pctBy');
+    await reload('mem2');
+    eq(B.get(pid).pct, 40, 'pct seen from another PC');
+  });
+  test('Someone not on the project can’t set its progress', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.as('out1');
+    await rejects(() => B.setProgress(pid, 90), 'non-member progress');
+    eq(B.get(pid).pct, 10, 'pct');
+  });
+  test('A progress file forged by a non-member is ignored', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; forge(pid, 'out1', { type: 'bprog', pct: 99 });
+    await reload('mem1');
+    eq(B.get(pid).pct, 10, 'pct');
+  });
+  test('A progress file with a bad signature is ignored', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; forge(pid, 'mem1', { type: 'bprog', pct: 70, sig: 'forged' });
+    await reload('mem1');
+    eq(B.get(pid).pct, 10, 'pct');
+  });
+  test('Progress from before someone was added doesn’t count', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; forge(pid, 'mem2', { type: 'bprog', pct: 80 }); // mem2 isn't on it yet
+    T.now += HOUR; await reload('adm1'); // the admin's PC has read the early file too
+    await B.update(pid, Object.assign({}, B.get(pid), { members: ['mem1', 'mem2'] }));
+    await reload('mem2');
+    eq(B.get(pid).pct, 10, 'pct');
+  });
+  test('An admin moving the card keeps the member’s progress', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; T.as('mem1'); await B.setProgress(pid, 55);
+    T.now += HOUR; T.as('adm1'); await B.move(pid, 'checking', 1024);
+    eq([B.get(pid).col, B.get(pid).pct], ['checking', 55], 'col and pct');
+  });
+  test('Newest progress wins: an admin’s later change beats an earlier member update', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; T.as('mem1'); await B.setProgress(pid, 55);
+    T.now += HOUR; T.as('adm1'); await B.update(pid, Object.assign({}, B.get(pid), { pct: 30 }));
+    eq(B.get(pid).pct, 30, 'pct');
+  });
+  test('History shows member updates and check-ins', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now += HOUR; T.as('mem1'); await B.setProgress(pid, 40);
+    T.now += HOUR; await B.setProgress(pid, 40);
+    eq(B.history(pid).slice(0, 2).map(x => x.text), ['checked in: still 40%', 'updated progress to 40%'], 'history');
+  });
+
+  /* ---- who may change the project itself ---- */
+  test('A project file forged by a non-admin is ignored', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'review' });
+    T.now += HOUR; forge(pid, 'mem1', fullRev(B.get(pid), { col: 'done', pct: 100 }));
+    await reload('mem1');
+    eq([B.get(pid).col, B.get(pid).pct], ['review', 0], 'col and pct');
+  });
+  test('An admin of the other group can’t change this board', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'progress' });
+    T.now += HOUR; forge(pid, 'pk01', fullRev(B.get(pid), { col: 'done' }));
+    await reload('adm1');
+    eq(B.get(pid).col, 'progress', 'col');
+    T.as('pk01');
+    await rejects(() => B.move(pid, 'done', 5), 'other group’s admin moving it');
+  });
+  test('Projects can’t leave Review without members', async () => {
+    await fresh();
+    const pid = await mk({ col: 'review' });
+    await rejects(() => B.move(pid, 'progress', 5), 'moving an unassigned project');
+  });
+  test('Hand-off: approve on PICKUP, receive on INPUT; progress before it’s received doesn’t count', async () => {
+    await fresh('pk01');
+    const src = await mk({ team: 't1', label: 'pickup', members: ['pkm1'], by: 'pk01', col: 'done', pct: 100 });
+    T.now += HOUR; const to = await B.approve(src);
+    eq(!!B.get(src).approved, true, 'approved');
+    await reload('adm1');
+    eq(B.isPending(B.get(to)), true, 'pending on INPUT');
+    T.now += HOUR; forge(to, 'mem1', { type: 'bprog', pct: 50 });
+    T.now += HOUR; await B.receive(to);
+    T.now += HOUR; await B.update(to, Object.assign({}, B.get(to), { members: ['mem1'] }));
+    await reload('mem1');
+    eq([B.isPending(B.get(to)), B.get(to).pct], [false, 0], 'received, pct');
+    eq(B.get(src), null, 'source left the PICKUP board');
+  });
+  test('A forged hand-off (not approved on PICKUP) is ignored', async () => {
+    await fresh('pk01');
+    const pid = 'p_forged01';
+    forge(pid, 'pk01', { type: 'board', number: 'FAKE-1', members: [], pct: 0, deadline: '', by: 'pk01', name: '', note: '', prio: 2, label: 'input', team: 't2', col: 'review', order: 1, deleted: false, from: { pid: 'p_nothere0', team: 't1' } });
+    await reload('adm1');
+    eq(B.get(pid), null, 'forged hand-off');
+  });
+
+  /* ---- working days ---- */
+  test('Weekends don’t count: Friday noon to Monday noon is one working day', async () => {
+    await fresh();
+    eq(B.workMs(at(FRI, 12), at(MON, 12)) / DAY, 1, 'working days');
+  });
+  test('Holidays don’t count', async () => {
+    await fresh();
+    A.ws.boardHolidays = [TUE];
+    eq(B.workMs(at(MON, 12), at(WED, 12)) / DAY, 1, 'working days with Tuesday off');
+    eq(new Date(B.addWork(at(MON, 12), DAY)).getDate(), 13, 'one working day after Monday noon lands on Wednesday');
+  });
+  test('Holidays must be real dates', async () => {
+    await fresh();
+    await rejects(() => B.saveHolidays(['2027-13-45x']), 'a bad date');
+    await B.saveHolidays(['2027-01-01', '2027-01-01', '2026-12-25']);
+    eq(B.holidays(), ['2026-12-25', '2027-01-01'], 'sorted, no repeats');
+  });
+
+  /* ---- reminders ---- */
+  test('No reminder within the first working day', async () => {
+    await fresh('adm1', at(MON, 10));
+    await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now = at(TUE, 9); await reload('mem1');
+    eq(reminders().length, 0, 'reminders');
+  });
+  test('A member is reminded after a working day without an update', async () => {
+    await fresh('adm1', at(MON, 10));
+    const pid = await mk({ members: ['mem1', 'mem2'], col: 'progress', pct: 10 });
+    T.now = at(TUE, 10, 30); await reload('mem1');
+    eq(reminders().map(n => [n.pid, n.days]), [[pid, 1]], 'reminders');
+    eq(B.isStale(B.get(pid), 'mem1'), true, 'card shows Update');
+  });
+  test('Saving the same value (check-in) clears the reminder for everyone on it', async () => {
+    await fresh('adm1', at(MON, 10));
+    const pid = await mk({ members: ['mem1', 'mem2'], col: 'progress', pct: 10 });
+    T.now = at(TUE, 10, 30); await reload('mem1');
+    await B.setProgress(pid, 10);
+    eq(reminders().length, 0, 'mem1 reminders');
+    await reload('mem2');
+    eq(reminders().length, 0, 'mem2 reminders');
+  });
+  test('No reminders over the weekend', async () => {
+    await fresh('adm1', at(FRI, 15));
+    await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now = at(MON, 14); await reload('mem1');
+    eq(reminders().length, 0, 'Monday 14:00 is less than a working day after Friday 15:00');
+    T.now = at(MON, 15, 30); await B.refresh();
+    await reload('mem1');
+    eq(reminders().length, 1, 'Monday 15:30');
+  });
+  test('No reminders for Review, Checking, 100% or people not on it', async () => {
+    await fresh('adm1', at(MON, 10));
+    await mk({ members: ['mem1'], col: 'review' });
+    await mk({ members: ['mem1'], col: 'checking' });
+    await mk({ members: ['mem1'], col: 'progress', pct: 100 });
+    await mk({ members: ['mem2'], col: 'progress', pct: 10 });
+    T.now = at(WED, 12); await reload('mem1');
+    eq(reminders().length, 0, 'reminders');
+  });
+  test('A reminder pops up once, not again after a reload', async () => {
+    await fresh('adm1', at(MON, 10));
+    await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now = at(TUE, 11); await reload('mem1');
+    B.tick(); // pop-ups come from the clock tick once the board is ready
+    eq(T.popups.length, 1, 'pop-ups after the first tick');
+    await reload('mem1'); B.tick();
+    eq(T.popups.length, 1, 'no second pop-up after a reload');
+  });
+
+  /* ---- admins' summary ---- */
+  test('Admins get a summary of projects still not updated after 2 working days', async () => {
+    await fresh('adm1', at(MON, 10));
+    const a = await mk({ number: 'OLD-1', members: ['mem1'], col: 'progress', pct: 10 });
+    await mk({ number: 'NEW-1', members: ['mem1'], col: 'progress', pct: 10 });
+    T.now = at(TUE, 12); T.as('mem1'); await B.setProgress(B.inTeam('t2').find(p => p.number === 'NEW-1').pid, 20);
+    T.now = at(WED, 10, 30); await reload('adm1');
+    eq(digests().map(n => n.numbers), [['OLD-1']], 'summary');
+    eq(B.staleIn('t2', 2).map(p => p.pid), [a], 'staleIn');
+    await reload('mem1');
+    eq(digests().length, 0, 'members don’t get the summary');
+  });
+  test('The summary waits until 9:00 and skips weekends', async () => {
+    await fresh('adm1', at(MON, 10));
+    await mk({ members: ['mem1'], col: 'progress', pct: 10 });
+    T.now = at(WED, 8, 30); await reload('adm1');
+    eq(digests().length, 0, 'before 9:00');
+    T.now = at('2027-01-16', 10); await reload('adm1'); // Saturday
+    eq(digests().length, 0, 'Saturday');
+  });
+
+  /* ---- skipping finished folders ---- */
+  test('Completed projects’ folders are skipped between full sweeps', async () => {
+    await fresh();
+    const pid = await mk({ members: ['mem1'], col: 'done', pct: 100 });
+    T.now += HOUR; await B.complete(pid);
+    await mk({ members: ['mem1'], col: 'progress' });
+    await reload('adm1'); // first read sweeps everything
+    T.lists = 0; T.now += 60e3; await B.refresh();
+    eq(T.lists, 2, 'folder lists on a normal refresh (the board folder + the open project)');
+    T.now += B.SWEEP_MS; T.lists = 0; await B.refresh();
+    eq(T.lists, 3, 'folder lists on the full sweep');
+  });
+
+  /* ---- run ---- */
+  const out = document.getElementById('out'), sum = document.getElementById('sum');
+  let pass = 0;
+  for (const t of tests) {
+    const li = document.createElement('li');
+    try { await t.fn(); pass++; li.className = 'ok'; li.textContent = '✓ ' + t.name; } catch (e) {
+      li.className = 'bad'; li.textContent = '✗ ' + t.name;
+      const why = document.createElement('span'); why.className = 'why'; why.textContent = e.message; li.appendChild(why);
+      console.error(t.name, e);
+    }
+    out.appendChild(li);
+  }
+  B.stop(); Date.now = T.realNow;
+  sum.textContent = `${pass} of ${tests.length} passed`;
+  sum.className = pass === tests.length ? 'ok' : 'bad';
+  document.title = (pass === tests.length ? 'PASS ' : 'FAIL ') + pass + '/' + tests.length;
+})();
+</script>
+</body>
+</html>
