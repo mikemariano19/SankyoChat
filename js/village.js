@@ -3,7 +3,7 @@
  *    full-screen layout and keys stay inside it. This file does everything that touches the shared drive and
  *    talks to the page with postMessage (the list of messages is at the end of js/village-game.js).
  *  - Each person's village (lot, avatar, house, room, garden, coins, missions, collection book, the guestbook notes
- *    and hearts they gave, their pet) is ONE file, village/<user id>.json, signed by them and written a moment after a change.
+ *    and hearts they gave, their pet, their farm) is ONE file, village/<user id>.json, signed by them and written a moment after a change.
  *    Nobody writes anyone else's file: a house's guestbook is put together from the notes in every visitor's file.
  *  - Where I stand and my emote ride on the presence heartbeat (presence `vil` = {rev, pos}); `rev` is when my
  *    village file last changed, so other apps re-read it within a few seconds without listing the folder.
@@ -95,6 +95,8 @@
     ['sellBack', 'Money back when selling', 50, 0, 100, '%', 'Of the price paid.'],
     ['growMin', 'Each flower growth stage', 20, 1, 1440, 'min', 'A flower needs 3 stages, watered each time.'],
     ['litterMin', 'New leaves and weeds every', 10, 1, 240, 'min', ''],
+    ['farmDay', 'Most a person can earn from farm sales a day', 100, 0, 100000, 'coins', 'Goods left over stay fresh until the next day. 0: the stall buys nothing.'],
+    ['farmGoal', 'Crops needed for the bridge', 100, 1, 100000, 'crops', 'Everyone gives together. Once it’s built, it stays.'],
     ['loy1', 'Fox and crystal roof', 30, 1, 2000, 'workdays', ''],
     ['loy2', 'Panda and golden roof', 60, 1, 2000, 'workdays', ''],
     ['loy3', 'Dragon and dragon roof', 90, 1, 2000, 'workdays', ''],
@@ -111,7 +113,7 @@
   /** Fill in and clamp a rules object. */
   V.cleanRules = function (r) {
     r = r && typeof r === 'object' ? r : {};
-    const out = { goalOn: r.goalOn !== false, goalKind: GOAL_KINDS.some(g => g[0] === r.goalKind) ? r.goalKind : 'auto', mis: {} };
+    const out = { goalOn: r.goalOn !== false, farmOn: r.farmOn !== false, goalKind: GOAL_KINDS.some(g => g[0] === r.goalKind) ? r.goalKind : 'auto', mis: {} };
     for (const [k, , def, lo, hi] of NUMS) out[k] = clampInt(r[k], lo, hi, def);
     for (const [k, , c, p] of MISSIONS) { const m = r.mis && Array.isArray(r.mis[k]) ? r.mis[k] : []; out.mis[k] = [clampInt(m[0], 1, 100, c), clampInt(m[1], 0, 100000, p)]; }
     const s = r.sale && typeof r.sale === 'object' ? r.sale : {}, pct = v => clampInt(v, 0, 90, 0);
@@ -147,6 +149,7 @@
     /* goal */
     const goalOn = h('input', { type: 'checkbox', id: 'vr-goalOn', checked: r.goalOn });
     const goalKind = h('select', { class: 'select vr-sel', id: 'vr-goalKind' }, GOAL_KINDS.map(([v, l]) => h('option', { value: v, selected: r.goalKind === v }, l)));
+    const farmOn = h('input', { type: 'checkbox', id: 'vr-farmOn', checked: r.farmOn });
     /* missions */
     const misIns = {};
     const misTable = h('table', { class: 'vr-table' },
@@ -173,7 +176,7 @@
     /** Read the form. strict: say which value is out of range instead of fixing it (and show its tab). */
     function read(strict) {
       const bad = (el, msg) => { if (!strict) return; const pane = el.closest('[data-pane]'); if (pane) showTab(pane.dataset.pane); el.focus(); throw new Error(msg); };
-      const raw = { goalOn: goalOn.checked, goalKind: goalKind.value, mis: {} };
+      const raw = { goalOn: goalOn.checked, farmOn: farmOn.checked, goalKind: goalKind.value, mis: {} };
       for (const [k, label, , lo, hi] of NUMS) {
         const v = ins[k].value;
         if (v === '' || !Number.isFinite(Number(v)) || Number(v) < lo || Number(v) > hi) bad(ins[k], `“${label}” must be a number from ${lo.toLocaleString()} to ${hi.toLocaleString()}.`);
@@ -212,6 +215,7 @@
       UI.set(sum,
         h('span', { title: `Counts ${count} people (${people} in the workspace, at least ${x.goalMin})` }, x.goalOn ? `🏆 Goal: ${goal || `${size(x.goalFish)} fish / ${size(x.goalFlower)} flowers / ${size(x.goalSweep)} piles`} a week` : '🏆 Goal off'),
         h('span', { title: '4 missions, the bonus and small jobs' }, `🪙 A full day ≈ ${day.toLocaleString()} coins`),
+        h('span', null, x.farmOn ? `🌱 Farm: up to ${x.farmDay.toLocaleString()} coins a day` : '🌱 Farm closed'),
         h('span', null, `🛋 Furniture ≈ ${days(Math.round(830 * x.furnScale / 100))}`),
         h('span', null, `🏠 House part ≈ ${days(Math.round(1300 * x.houseScale / 100))}`),
         h('span', { class: n ? 'on' : '' }, n ? `🏷 Sale: ${n} ${n === 1 ? 'discount' : 'discounts'}${end ? ` until ${end}` : ''}` : '🏷 No sale'));
@@ -227,6 +231,10 @@
         h('label', { class: 'vr-check', for: 'vr-goalOn' }, goalOn, 'Have a village goal each week'),
         h('div', { class: 'vr-row' }, h('label', { for: 'vr-goalKind' }, 'Which goal'), h('span', { class: 'vr-in' }, goalKind), h('span', { class: 'vr-def' }, 'Default: each week')),
         row('goalMin'), row('goalFish'), row('goalFlower'), row('goalSweep'), row('goalPay')),
+      farm: h('div', null,
+        h('p', { class: 'vr-note' }, 'The farm outside the village gate. Closing it doesn’t delete anyone’s plants or goods.'),
+        h('label', { class: 'vr-check', for: 'vr-farmOn' }, farmOn, 'The farm is open'),
+        row('farmDay'), row('farmGoal')),
       missions: h('div', null,
         h('p', { class: 'vr-note' }, 'Each person gets 4 a day: sweeping, planting and 2 others at random. No watering on rainy days.'),
         misTable, row('bonus'), row('dailyExtra'), row('startCoins')),
@@ -243,7 +251,7 @@
         h('p', { class: 'vr-note' }, 'Exclusive pets and roofs, free for logging in to Sankyo Chat on this many workdays (Monday to Friday; weekends don’t count). People keep what they earned if you raise these later.'),
         row('loy1'), row('loy2'), row('loy3')),
     };
-    const TABS = [['hours', 'Opening hours'], ['goal', 'Weekly goal'], ['missions', 'Missions'], ['prices', 'Prices'], ['sale', 'Sale'], ['loyalty', 'Loyalty'], ['timing', 'Timing']].filter(([k]) => panes[k]);
+    const TABS = [['hours', 'Opening hours'], ['goal', 'Weekly goal'], ['missions', 'Missions'], ['farm', 'Farm'], ['prices', 'Prices'], ['sale', 'Sale'], ['loyalty', 'Loyalty'], ['timing', 'Timing']].filter(([k]) => panes[k]);
     const btns = {};
     const tabBar = h('div', { class: 'tabs vr-tabs', role: 'tablist', 'aria-label': 'Village settings' }, TABS.map(([k, label]) =>
       btns[k] = h('button', { type: 'button', role: 'tab', id: 'vr-tab-' + k, 'aria-controls': 'vr-pane-' + k, onclick: () => showTab(k) }, label, k === 'sale' ? saleBadge : null)));
@@ -463,7 +471,7 @@
       out.push({ id: uid, name: A.name(uid), plot: placed.has(uid) ? placed.get(uid) : null, online: V.isHere(uid), pos: vil && vil.pos,
         away: p.state === 'away', status: p.statusText || '',
         avatar: d.avatar, house: d.house, room: d.room, garden: d.garden, notes: d.notes, hearts: d.hearts, hide: d.hide, pet: d.pet,
-        gifts: d.gifts, wk: d.wk, won: d.won });
+        gifts: d.gifts, wk: d.wk, won: d.won, fg: (d.farm && d.farm.given) || 0, fb: !!(d.farm && d.farm.br) });
     }
     return out;
   }
