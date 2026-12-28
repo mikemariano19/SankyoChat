@@ -421,7 +421,7 @@ const basicRoom=()=>({floor:0,paper:0,items:[{k:'bed',x:0,y:2},{k:'chair',x:7,y:
 /* In Sankyo Chat (EMB) the app keeps everything on the shared drive and sends it here; opened on its own, this
    page is a single-player demo that keeps its progress in this browser. */
 const KEY='sankyo-village-v1';
-const defMe=()=>({id:'me',name:'Me',plot:null,avatar:{skin:1,hair:0,hc:0,fit:3,sc:6,face:0,ex:0},house:basicHouse(),room:basicRoom(),garden:[null,null,null,null],own:{},coins:CONFIG.START_COINS,day:'',prog:{},paid:{},extra:0,met:[],vis:[],batch:0,done:{},book:{fish:{},flower:{}},notes:[],hearts:[],hide:[],gbSeen:0,pet:{k:-1,c:0,n:''},gifts:[],got:[],inv:[],wk:{w:0,n:0,paid:0},won:[],newsDay:''});
+const defMe=()=>({id:'me',name:'Me',plot:null,avatar:{skin:1,hair:0,hc:0,fit:3,sc:6,face:0,ex:0},house:basicHouse(),room:basicRoom(),garden:[null,null,null,null],own:{},coins:CONFIG.START_COINS,day:'',prog:{},paid:{},extra:0,met:[],vis:[],batch:0,done:{},book:{fish:{},flower:{}},notes:[],hearts:[],hide:[],gbSeen:0,pet:{k:-1,c:0,n:''},gifts:[],got:[],inv:[],wk:{w:0,n:0,paid:0},won:[],newsDay:'',farm:null});
 let me=defMe(),fresh=true;
 /* Everything read from someone's file is checked here, so a damaged or edited file can't break the drawing. */
 const int=(v,n,d=0)=>Number.isInteger(v)&&v>=0&&v<n?v:d,obj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{},strs=(v,n)=>(Array.isArray(v)?v:[]).filter(x=>typeof x==='string'&&x.length<=40).slice(-n);
@@ -437,7 +437,7 @@ function clean(o){const a=obj(o.avatar),h=obj(o.house),r=obj(o.room),g=Array.isA
   const wk=obj(o.wk);o.wk={w:Number.isInteger(wk.w)?wk.w:0,n:Math.max(0,Math.min(1e4,Math.floor(+wk.n||0))),paid:wk.paid?1:0};o.won=(Array.isArray(o.won)?o.won:[]).filter(Number.isInteger).slice(-10);const p=obj(o.pet);o.pet={k:int(p.k,PETS.length,-1),c:int(p.c,COAT.length),n:typeof p.n==='string'?p.n.slice(0,12):''};return o}
 /* My own saved progress (from my file on the shared drive, or this browser in the demo). */
 function loadMe(d){fresh=!d||typeof d!=='object';const id=me.id,name=me.name,plot=me.plot;me=Object.assign(defMe(),fresh?{}:d,{id,name,plot});clean(me);
-  const num=v=>Number.isFinite(v)?v:0;me.coins=Math.max(0,Math.floor(num(me.coins)));me.extra=num(me.extra);me.batch=num(me.batch);me.gbSeen=num(me.gbSeen);if(typeof me.day!=='string')me.day='';if(typeof me.newsDay!=='string')me.newsDay='';
+  const num=v=>Number.isFinite(v)?v:0;me.coins=Math.max(0,Math.floor(num(me.coins)));me.extra=num(me.extra);me.batch=num(me.batch);me.gbSeen=num(me.gbSeen);if(typeof me.day!=='string')me.day='';if(typeof me.newsDay!=='string')me.newsDay='';me.farm=FARM.clean(me.farm);
   for(const k of['prog','paid','done'])me[k]=obj(me[k]);me.met=strs(me.met,200);me.vis=strs(me.vis,200);const b=obj(me.book);me.book={fish:obj(b.fish),flower:obj(b.flower)};
   const own=obj(me.own);me.own={};for(const k of[...Object.keys(PART),'floor','paper','pet'])me.own[k]=(Array.isArray(own[k])?own[k]:k==='pet'?[]:[0]).filter(Number.isInteger);if(me.pet.k>=0&&!me.own.pet.includes(me.pet.k))me.pet.k=-1;ensureOwn()}
 const ensureOwn=()=>{for(const k in PART){const a=me.own[k]=me.own[k]||[0];if(!a.includes(me.house[k]))a.push(me.house[k])}for(const k of['floor','paper']){const a=me.own[k]=me.own[k]||[0];if(!a.includes(me.room[k]))a.push(me.room[k])}};
@@ -469,13 +469,13 @@ for(let y=24;y<36;y++)for(let x=8;x<28;x++)if(free(x,y)&&G[I(x,y)]===0){const n=
 for(const[x,y]of BEDS)SPOTS.push([x-1,y,3,'water']);
 for(const[x,y]of BENCH)SPOTS.push([x,y+1,0,'read'],[x+1,y+1,0,'nap']);
 SPOTS.push([42,30,0,'dance'],[50,27,0,'stretch'],[51,33,0,'stretch'],[41,28,3,'talk'],[42,28,2,'talk'],[47,32,1,'read'],[45,34,0,'dance'],[38,29,0,'sweep'],[55,30,2,'sweep'],[47,26,0,'sweep'],[46,15,0,'sweep'],[47,42,0,'sweep']);
-const SLOT=50e3,ACT={fish:'fishing',water:'watering flowers',read:'reading',nap:'taking a nap',dance:'dancing',stretch:'exercising',talk:'chatting',sweep:'sweeping',home:'relaxing at home'};
+const SLOT=50e3,ACT={fish:'fishing',water:'watering flowers',read:'reading',nap:'taking a nap',dance:'dancing',stretch:'exercising',talk:'chatting',sweep:'sweeping',home:'relaxing at home',farm:'working on the farm'};
 function spotFor(m,k){const r=rng(m.id+':'+k),p=PLOTS[m.plot],q=r();if(q<.22)return[...door(p),0,'home'];if(q<.38)return[p.x+3,p.y+5,3,'water'];if(q<.5)return[p.x+1+Math.floor(r()*5),p.y+7,0,'sweep'];if(q<.58)return[p.x+3,p.y+7,0,pick(r,['stretch','read','dance'])];return SPOTS[(m.plot*7+k*11)%SPOTS.length]}
 function along(path,sx,sy,d){if(!path.length||d<=0)return{x:sx,y:sy,mv:false,dir:0,end:!path.length};const n=Math.floor(d),f=d-n;if(n>=path.length){const e=path[path.length-1];return{x:e[0],y:e[1],end:true}}const a=n?path[n-1]:[sx,sy],b=path[n];return{x:a[0]+(b[0]-a[0])*f,y:a[1]+(b[1]-a[1])*f,mv:true,dir:b[0]>a[0]?3:b[0]<a[0]?2:b[1]<a[1]?1:0}}
 function locate(m,t){
   if(m.online&&m.pos){ // follows the last position reported in presence
     const c=m.cur||(m.cur={x:m.pos.x,y:m.pos.y,path:[],t0:t});if(m.pos.x!==c.gx||m.pos.y!==c.gy){const l=c.last||c,x=Math.round(l.x),y=Math.round(l.y);c.sx=x;c.sy=y;c.path=vPath(x,y,m.pos.x,m.pos.y);c.gx=m.pos.x;c.gy=m.pos.y;c.t0=t}
-    const a=along(c.path,c.sx,c.sy,(t-c.t0)/1000*4.2);if(a.end){a.dir=m.pos.dir||0;a.act=m.pos.act}a.in=a.end&&m.pos.act==='home';c.last=a;return a}
+    const a=along(c.path,c.sx,c.sy,(t-c.t0)/1000*4.2);if(a.end){a.dir=m.pos.dir||0;a.act=m.pos.act}a.in=a.end&&(m.pos.act==='home'||m.pos.act==='farm');c.last=a;return a}
   const o=hs(m.id)%SLOT,k=Math.floor((t+o)/SLOT),e=(t+o)%SLOT;if(m.k!==k||!m.path){m.k=k;m.a=spotFor(m,k-1);m.b=spotFor(m,k);m.path=vPath(m.a[0],m.a[1],m.b[0],m.b[1])}
   const a=along(m.path,m.a[0],m.a[1],e/1000*2.6);if(a.end){a.x=m.b[0];a.y=m.b[1];a.dir=m.b[2];a.act=m.b[3];a.in=a.act==='home'}return a}
 /* Demo neighbours */
@@ -518,7 +518,7 @@ const MIS={sweep:['Sweep leaf piles',6,25],weed:['Pull weeds',5,25],plant:['Plan
 let BONUS=50; // all of today's missions done
 let day='',today=[],litter=[];
 function daily(){const d=new Date(),k=d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();if(k!==day){day=k;const r=rng(k+me.id),ex=['weed','water','fish','visit','greet'].filter(q=>q!=='water'||weather(d.getTime())!=='rain').sort(()=>r()-.5).slice(0,2);today=['sweep','plant',...ex];if(me.day!==k){me.day=k;me.prog={};me.paid={};me.extra=0;me.met=[];me.vis=[];save()}hud()}
-  const b=Math.floor(now()/CONFIG.BATCH_MS);if(b!==me.batch||!litter.length){if(b!==me.batch){if(me.batch&&!scene&&!panel&&!fresh)dlg('New leaves, weeds and thirsty flowers have appeared.');me.batch=b;me.done={}}const r=rng(me.id+b),P=PLOTS[me.plot];litter=[];const seen=new Set();for(let i=0;litter.length<30&&i<3000;i++){const near=litter.length%2,x=near?Math.floor(P.x-8+r()*24):Math.floor(30+r()*34),y=near?Math.floor(P.y+5+r()*5):Math.floor(23+r()*13),k=litter.length%3===2?'weed':'sweep';if(x<4||x>89||seen.has(x+','+y)||!free(x,y))continue;const g=G[I(x,y)];if(k==='weed'?g!==0:g===0)continue;if(PLOTS.some(p=>x===p.x+3&&y>=p.y+4&&y<=p.y+6))continue;seen.add(x+','+y);litter.push({x,y,k,id:litter.length})}}}
+  const b=Math.floor(now()/CONFIG.BATCH_MS);if(b!==me.batch||!litter.length){if(b!==me.batch){if(me.batch&&!scene&&!FARM.on&&!panel&&!fresh)dlg('New leaves, weeds and thirsty flowers have appeared.');me.batch=b;me.done={}}const r=rng(me.id+b),P=PLOTS[me.plot];litter=[];const seen=new Set();for(let i=0;litter.length<30&&i<3000;i++){const near=litter.length%2,x=near?Math.floor(P.x-8+r()*24):Math.floor(30+r()*34),y=near?Math.floor(P.y+5+r()*5):Math.floor(23+r()*13),k=litter.length%3===2?'weed':'sweep';if(x<4||x>89||seen.has(x+','+y)||!free(x,y))continue;const g=G[I(x,y)];if(k==='weed'?g!==0:g===0)continue;if(PLOTS.some(p=>x===p.x+3&&y>=p.y+4&&y<=p.y+6))continue;seen.add(x+','+y);litter.push({x,y,k,id:litter.length})}}}
 const coin=n=>n+(n===1?' coin':' coins');
 function extra(n){const g=Math.max(0,Math.min(n,CONFIG.DAILY_EXTRA-me.extra));me.extra+=g;me.coins+=g;return g?` +${coin(g)}.`:' (Daily limit for small jobs reached. Missions still pay.)'}
 function gain(k,n,why){goalAdd(k);me.prog[k]=(me.prog[k]||0)+1;let s=why+extra(n);if(today.includes(k)&&me.prog[k]>=MIS[k][1]&&!me.paid[k]){me.paid[k]=1;me.coins+=MIS[k][2];s+=` Mission complete! +${MIS[k][2]} coins.`;if(today.every(q=>me.paid[q])&&BONUS){me.coins+=BONUS;s+=` All missions done today. +${BONUS} bonus!`}}SFX[s.includes('+')?'coin':'click']();dlg(s);hud();save()}
@@ -534,14 +534,14 @@ let scene=null; // null = village, or the owner whose house you are in
 const pl={x:0,y:0,dir:0,path:[],p:0,nx:null,then:null};let fishing=null,edit=null;
 const homeSpot=()=>me.plot==null?[47,33]:[PLOTS[me.plot].x+3,PLOTS[me.plot].y+6];
 [pl.x,pl.y]=homeSpot();
-const okHere=()=>scene?rFree(scene.room):free,dims=()=>scene?[RW,RH]:[W,H];
+const okHere=()=>scene?rFree(scene.room):FARM.on?FARM.free:free,dims=()=>scene?[RW,RH]:FARM.on?[FARM.W,FARM.H]:[W,H];
 function fade(f){const e=$('#fade');e.style.opacity=1;setTimeout(()=>{f();e.style.opacity=0},220)}
 let busy=false;
-function enter(o){if(busy)return;busy=true;stop();SFX.door();fade(()=>{busy=false;scene=o;sizeRoom(o.room);size();pl.x=RD[0];pl.y=RD[1]-1;pl.dir=1;o.oIn=o===me?false:o.online?false:locate(o,now()).in;o.ox=null;if(o.oIn){const s=[[2,6],[8,6],[5,4],[3,5],[7,5],[6,6]].find(([x,y])=>rFree(o.room)(x,y));o.ox=s||null}
+function enter(o){if(busy)return;busy=true;stop();SFX.door();fade(()=>{busy=false;FARM.off();scene=o;sizeRoom(o.room);size();pl.x=RD[0];pl.y=RD[1]-1;pl.dir=1;o.oIn=o===me?false:o.online?false:locate(o,now()).in;o.ox=null;if(o.oIn){const s=[[2,6],[8,6],[5,4],[3,5],[7,5],[6,6]].find(([x,y])=>rFree(o.room)(x,y));o.ox=s||null}
   nav();if(o!==me){if(!me.vis.includes(o.id)){me.vis.push(o.id);gain('visit',2,`You visited ${o.name}'s house.`)}else dlg(`${o.name}'s house.`)}else dlg('Home sweet home. Use "Edit room" to place furniture.')})}
 function leave(){if(busy)return;busy=true;stop();SFX.door();edit=null;closeP();const p=PLOTS[scene.plot];fade(()=>{busy=false;scene=null;size();pl.x=p.x+3;pl.y=p.y+5;pl.dir=0;nav()})}
 function stop(){pl.path=[];pl.p=0;pl.nx=null;pl.then=null;fishing=null}
-function goTo(x,y,then){const[w,h]=dims(),ok=okHere(),sx=pl.nx?pl.nx[0]:pl.x,sy=pl.nx?pl.nx[1]:pl.y;let p;if(ok(x,y))p=bfs(sx,sy,(i,j)=>i===x&&j===y,ok,w,h);else p=bfs(sx,sy,(i,j)=>Math.abs(i-x)+Math.abs(j-y)===1&&!(scene===null&&S[I(i,j)]),ok,w,h);if(!p)return false;fishing=null;pl.path=p;pl.then=()=>{if(pl.x!==x||pl.y!==y)face(x,y);if(then)then()};if(!p.length&&!pl.nx){const f=pl.then;pl.then=null;f()}return true}
+function goTo(x,y,then){const[w,h]=dims(),ok=okHere(),sx=pl.nx?pl.nx[0]:pl.x,sy=pl.nx?pl.nx[1]:pl.y;let p;if(ok(x,y))p=bfs(sx,sy,(i,j)=>i===x&&j===y,ok,w,h);else p=bfs(sx,sy,(i,j)=>Math.abs(i-x)+Math.abs(j-y)===1&&!(scene===null&&!FARM.on&&S[I(i,j)]),ok,w,h);if(!p)return false;fishing=null;pl.path=p;pl.then=()=>{if(pl.x!==x||pl.y!==y)face(x,y);if(then)then()};if(!p.length&&!pl.nx){const f=pl.then;pl.then=null;f()}return true}
 const face=(x,y)=>{const a=x-pl.x,b=y-pl.y;pl.dir=Math.abs(a)>Math.abs(b)?(a>0?3:2):b<0?1:0};
 const keys={};const DV=[[0,1],[0,-1],[-1,0],[1,0]];
 function step(dt){if(busy)return;
@@ -550,12 +550,12 @@ function step(dt){if(busy)return;
     else if(pl.path.length){pl.nx=pl.path.shift();face(...pl.nx)}
     else if(pl.then){const f=pl.then;pl.then=null;f()}}
   if(pl.nx){pl.p+=dt*6;if(pl.p>=1){[pl.x,pl.y]=pl.nx;pl.nx=null;pl.p=0;pl.st=!pl.st;if(pl.st)SFX.step();
-    if(!scene){const P=PLOTS.find(p=>{const d=door(p);return d[0]===pl.x&&d[1]===pl.y});if(P){const o=owner(P.i);if(o)enter(o)}}
+    if(FARM.on)FARM.arrive();else if(!scene){if(VM.atGate(pl.x,pl.y))FARM.enter();const P=PLOTS.find(p=>{const d=door(p);return d[0]===pl.x&&d[1]===pl.y});if(P){const o=owner(P.i);if(o)enter(o)}}
     else if(pl.x===RD[0]&&pl.y===RD[1]&&pl.dir===0)leave()}}}
 const pos=()=>pl.nx?[pl.x+(pl.nx[0]-pl.x)*pl.p,pl.y+(pl.nx[1]-pl.y)*pl.p]:[pl.x,pl.y];
 
 /* What the action button would do right now */
-function action(){const t=now();if(fishing)return fishing.bite?{l:'Pull!',f:pull}:{l:'Waiting for a bite',f:()=>{fishing=null;dlg('Too early. The fish swam away.')}};
+function action(){const t=now();if(fishing)return fishing.bite?{l:'Pull!',f:pull}:{l:'Waiting for a bite',f:()=>{fishing=null;dlg('Too early. The fish swam away.')}};if(FARM.on)return FARM.action();
   if(scene){if(scene!==me&&scene.ox&&Math.abs(scene.ox[0]-pl.x)+Math.abs(scene.ox[1]-pl.y)<=1)return{l:'Talk to '+scene.name,f:()=>greet(scene)};if(rItemAt(scene.room,pl.x+DV[pl.dir][0],pl.y+DV[pl.dir][1])>=0){const f=F[scene.room.items[rItemAt(scene.room,pl.x+DV[pl.dir][0],pl.y+DV[pl.dir][1])].k];if(!f.flat)return{l:'Look',f:()=>dlg(f.n+(scene===me?'. It looks good here.':`. ${scene.name} has good taste.`))}}return petAction()}
   const D=DV[pl.dir],cand=[[pl.x+D[0],pl.y+D[1]],[pl.x,pl.y],...DV.map(d=>[pl.x+d[0],pl.y+d[1]])];
   for(const[x,y]of cand){
@@ -578,11 +578,11 @@ function greet(m){const a=m.at||{},doing=scene?'relaxing at home':a.act?ACT[a.ac
 /* A member's card: picture, what they are doing, and a private message. The message opens a DM in Sankyo Chat;
    DMs never show in the village. */
 const stateOf=m=>m.online?(m.away?'away':'on'):'',stateName=m=>m.online?(m.away?'Away':'Online'):'Offline';
-function personP(m){const a=m.at||{},doing=m.online&&m.away?'taking a break':scene===m||a.in?'relaxing at home':a.act?ACT[a.act]:'out for a walk';
+function personP(m){const a=m.at||{},doing=m.online&&m.away?'taking a break':a.act==='farm'?ACT.farm:scene===m||a.in?'relaxing at home':a.act?ACT[a.act]:'out for a walk';
   openP('person',hd(esc(m.name))+`<canvas class="pv" width="88" height="34" style="width:264px;height:102px" aria-hidden="true"></canvas><p class="ps"><span class="dot ${stateOf(m)}"></span>${stateName(m)}, ${doing}.</p>${m.status?`<p>💬 ${esc(m.status)}</p>`:''}${m.plot!=null?`<p>Lives on ${esc(lotName(m.plot).toLowerCase())}.</p>`:''}<div class="row"><button class="pri" data-dm="${esc(m.id)}">Send message</button><button data-pf="${esc(m.id)}">Profile</button><button data-gift="${esc(m.id)}">Give a gift</button>${m.plot!=null&&scene!==m?`<button data-v="${esc(m.id)}">Visit house</button>`:''}</div><p><small>Send message opens a private chat with ${esc(m.name)} in Sankyo Chat. It never shows in the village.</small></p>`);
   const c=$('.pv').getContext('2d');[0,2,1,3].forEach((d,i)=>c.drawImage(chr(m.avatar,d,0),i*22+1,5))}
 let parts=[];const fx=(x,y,c)=>{for(let i=0;i<9;i++)parts.push({x:x*T+8,y:y*T+8,vx:(Math.random()-.5)*50,vy:-20-Math.random()*45,c,t:.6})};
-function goMission(k){if(scene){if(k==='visit'){people();return}leave();setTimeout(()=>goMission(k),500);return}
+function goMission(k){if(scene||FARM.on){if(k==='visit'){people();return}(scene?leave:FARM.leave)();setTimeout(()=>goMission(k),500);return}
   const near=a=>a.map(p=>[Math.abs(p[0]-pl.x)+Math.abs(p[1]-pl.y),p]).sort((a,b)=>a[0]-b[0]).map(p=>p[1]);let c=[];const t=now(),mine=plots(PLOTS[me.plot]);
   if(k==='sweep'||k==='weed')c=litter.filter(l=>l.k===k&&!me.done[l.id]).map(l=>[l.x,l.y]);
   if(k==='plant')c=mine.filter((p,i)=>!me.garden[i]);
@@ -704,6 +704,7 @@ const fmtT=s=>{const[h,m]=s.split(':').map(Number);return new Date(2000,0,1,h,m)
 function newsP(){const w=weather(),fe=fest(),q=goalNow(),gs=newGifts(),nn=newNotes(),ln=loyNew.splice(0);if(me.newsDay!==dayKey()){me.newsDay=dayKey();save()}
   openP('news',hd('Today in the village')+(FESTN[fe]?`<p><b>${FESTN[fe]}</b></p>`:'')+saleBar()+
    `<h3>Weather</h3><p>${WX[w][1]} ${WX[w][0]}. ${WX[w][2]}</p>`+(n=>n?`<p><small>🎣 ${n} ${n===1?'kind':'kinds'} of fish and flowers only come out ${WHEN[w][0].replace(/^\S+ /,'on ').toLowerCase()}.</small></p>`:'')([...FISH,...FLOWER].filter(f=>f[4]===w).length)+
+   FARM.news()+
    (EVENTS.length?`<h3>On the calendar today</h3>${EVENTS.map(e=>`<p>📅 <b>${esc(e.title)}</b>${e.time?' at '+fmtT(e.time):''}${e.place?', '+esc(e.place):''}</p>`).join('')}`:'')+
    (gs.length?`<h3>Gifts for you</h3>${gs.map(q=>`<div class="gn gift"><canvas width="18" height="17" data-id="${esc(q.by.id)}"></canvas><div><b>${esc(q.by.name)}</b> sent you a gift${q.s?`<p>“${esc(q.s)}”</p>`:''}</div><button class="pri" data-open="${esc(gkey(q))}">Open</button></div>`).join('')}`:'')+
    (nn?`<p>📝 ${nn===1?'1 new note':nn+' new notes'} in your guestbook. Go home to read ${nn===1?'it':'them'}.</p>`:'')+
@@ -844,9 +845,9 @@ function drawMap(t=now()){const cv=$('#mapc');if(!cv)return;const c=cv.getContex
     if(tag){const w=Math.min(7*MT-4,c.measureText(tag).width+10),cx2=X+3.5*MT,ty=Y+8.2*MT;c.fillStyle=o===me?'#4350af':o&&!o.bot?'#25305a':ch?'#2f8f4e':'rgba(116,86,58,.9)';c.beginPath();c.roundRect(cx2-w/2,ty-7,w,14,5);c.fill();c.fillStyle='#fff';c.fillText(tag.length>11?tag.slice(0,10)+'…':tag,cx2,ty+.5)}
     if(mapSel===p.i){c.strokeStyle='#ffb52e';c.lineWidth=3;c.strokeRect(X+1.5,Y+1.5,7*MT-3,9*MT-3)}}
   if(!ch){for(const m of members){const a=m.at;if(m.bot||!m.online||!a||a.in)continue;c.fillStyle='#2fae58';c.strokeStyle='#fff';c.lineWidth=2;c.beginPath();c.arc((a.x+.5)*MT,(a.y+.5)*MT,4,0,7);c.fill();c.stroke()}
-    const[px,py]=scene?door(PLOTS[scene.plot]):pos();c.fillStyle='#4350af';c.strokeStyle='#fff';c.lineWidth=2;c.beginPath();c.arc((px+.5)*MT,(py+.5)*MT,5+(Math.floor(t/500)%2),0,7);c.fill();c.stroke()}}
+    const[px,py]=scene?door(PLOTS[scene.plot]):FARM.on?VM.GATE:pos();c.fillStyle='#4350af';c.strokeStyle='#fff';c.lineWidth=2;c.beginPath();c.arc((px+.5)*MT,(py+.5)*MT,5+(Math.floor(t/500)%2),0,7);c.fill();c.stroke()}}
 /* After my lot is settled (first visit, or chosen again): start or restart at home. */
-function movedIn(plot){const moved=me.plot!=null&&me.plot!==plot;me.plot=plot;if(moved){me.coins=Math.max(0,me.coins-MOVE_P);hud()}closeMap();setMembers(realList);stop();scene=null;sizeRoom();size();[pl.x,pl.y]=homeSpot();pl.dir=0;litter=[];save();
+function movedIn(plot){const moved=me.plot!=null&&me.plot!==plot;me.plot=plot;if(moved){me.coins=Math.max(0,me.coins-MOVE_P);hud()}closeMap();setMembers(realList);stop();FARM.off();scene=null;sizeRoom();size();[pl.x,pl.y]=homeSpot();pl.dir=0;litter=[];save();
   if(!started)start();else{daily();hud();nav()}if(moved)dlg(`You paid ${MOVE_P} coins. Your house moved to ${lotName(plot).toLowerCase()}.`);else if(!fresh)dlg(`Welcome to your new home on ${lotName(plot).toLowerCase()}!`)}
 $('#map').addEventListener('click',e=>{const b=e.target.closest('button');
   if(b&&'mx'in b.dataset)return closeMap();
@@ -855,7 +856,7 @@ $('#map').addEventListener('click',e=>{const b=e.target.closest('button');
     if(EMB){b.disabled=true;$('#mapi').textContent=mapMode==='move'?'Moving your house…':'Moving in…';post('claim',{plot:mapSel})}else movedIn(mapSel);return}
   if(e.target.id!=='mapc')return;const r=e.target.getBoundingClientRect(),P=lotAt(Math.floor((e.clientX-r.left)/r.width*W),Math.floor((e.clientY-r.top)/r.height*H));if(!P)return;
   if(mapMode==='choose'||mapMode==='move'){if(lotFree(P.i)){mapSel=P.i;const s=$('#maps');if(s)s.value=String(P.i)}else{mapSel=null;mapInfo();const o=owner(P.i);$('#mapi').textContent=`${lotName(P.i)} belongs to ${o===me?'you':o.name}. Choose a green lot.`;drawMap();return}mapInfo();drawMap();return}
-  const o=owner(P.i);if(!o)return;closeMap();const go=()=>{goTo(...door(P));dlg(o===me?'Walking home.':`Walking to ${o.name}'s house.`)};if(scene){leave();setTimeout(go,500)}else go()});
+  const o=owner(P.i);if(!o)return;closeMap();const go=()=>{goTo(...door(P));dlg(o===me?'Walking home.':`Walking to ${o.name}'s house.`)};if(scene||FARM.on){(scene?leave:FARM.leave)();setTimeout(go,500)}else go()});
 
 /* ===== UI ===== */
 let dT;function dlg(s){const d=$('#dlg');d.textContent=s;d.hidden=false;clearTimeout(dT);dT=setTimeout(()=>d.hidden=true,Math.max(2600,s.length*60))}
@@ -898,7 +899,7 @@ function hint(s){const h=$('#hint');if(!h)return;const e=edit||{},buy=(n,p)=>`${
   const HUE=['#d9574a','#d9a43b','#8fc23f','#3fae6a','#3fa9b8','#4f6fd1','#8f5bc4','#d9579e'];h.innerHTML=s||(e.big?(me.coins<BIG?`Big room: ${BIG} coins. ${need(BIG)} <span class="row"><button data-no>Cancel</button></span>`:buy('the big room',BIG)):e.pv?(me.coins<DECO?`Preview: ${(e.pv.k==='floor'?FLOOR:PAPER)[e.pv.i][0]}, ${DECO} coins. ${need(DECO)} <span class="row"><button data-no>Cancel</button></span>`:buy((e.pv.k==='floor'?FLOOR:PAPER)[e.pv.i][0]+(e.pv.k==='floor'?' floor':' wallpaper'),DECO)):e.at?buy(F[e.k].n,e.gift!=null?0:F[e.k].p):e.mv!=null?`Tap where to put the ${F[e.k].n.toLowerCase()}. <button data-sell>${sellP(me.room.items[e.mv])?`Sell for ${sellP(me.room.items[e.mv])}`:'Remove (no refund)'}</button><span class="row hue">Colour (free): ${HUE.map((q,i)=>`<button class="sw ${(me.room.items[e.mv].hue||0)===i?'on':''}" style="background:${q}" data-hue="${i}" aria-label="Colour ${i+1}"></button>`).join('')}</span>`:e.k?`Tap the floor to try it: ${F[e.k].n}, ${e.gift!=null?'a gift':F[e.k].p?F[e.k].p+' coins':'free'}.`:'Choose furniture to buy, or tap something in the room to move, recolour or sell it. Moving and colours are free.');document.querySelectorAll('.it').forEach(b=>b.dataset.f&&b.classList.toggle('on',edit.mv==null&&b.dataset.f===edit.k))}
 const sellP=it=>Math.floor((it.c||0)*CONFIG.SELL_BACK);
 function people(){const q=($('#q')||{}).value||'';openP('people',hd('Village people')+`<input id="q" placeholder="Search name" aria-label="Search name" value="${esc(q)}"><p>Neighbours live on the lots nobody has chosen yet. When a member chooses a lot, its neighbour moves out.</p><div id="pl"></div>`);const f=()=>{const s=$('#q').value.toLowerCase();$('#pl').innerHTML=members.filter(m=>m.name.toLowerCase().includes(s)).sort((a,b)=>!!a.bot-!!b.bot||b.online-a.online||a.name.localeCompare(b.name)).map(m=>{const a=m.at||{},liked=me.hearts.includes(m.id);return`<div class="p"><span class="dot ${stateOf(m)}"></span><span>${esc(m.name)}<small>${m.bot?'Neighbour':stateName(m)}, ${m.online&&m.away?'taking a break':a.act?ACT[a.act]:'walking'}${m.status?' · 💬 '+esc(m.status):''}</small></span><span class="row">${m.bot?'':`<button data-hrt="${esc(m.id)}" class="${liked?'on':''}" aria-pressed="${liked}" aria-label="Heart for ${esc(m.name)}" title="${liked?'You gave a heart':'Give a heart'}">♥</button>`}<button data-v="${esc(m.id)}">Visit</button></span></div>`}).join('')||'<p>No one by that name.</p>'};f();$('#q').oninput=f}
-$('#pan').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if('x'in d)return closeP();if(panel==='avatar'&&petClick(d))return;
+$('#pan').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if('x'in d)return closeP();if(FARM.click(d))return;if(panel==='avatar'&&petClick(d))return;
   if(d.gift){const m=everyone().find(x=>x.id===d.gift&&x!==me&&!x.bot);if(m){gsel=null;gtab='fish';gnote='';giftP(m)}return}
   if(panel==='gift'){if(d.t){gtab=d.t;gsel=null;giftP()}else if(d.gk){const i=d.gk==='fur'?d.gi:+d.gi;gsel=gsel&&gsel.k===d.gk&&gsel.i===i?null:{k:d.gk,i};giftP();const n=$(`#pan [data-gk="${d.gk}"][data-gi="${d.gi}"]`);if(n)n.focus({preventScroll:true})}return}
   if(d.open){const q=newGifts().find(q=>gkey(q)===d.open);if(q)dlg(openGift(q));if(panel==='news')newsP();else guestP();nav();return}
@@ -924,7 +925,7 @@ $('#pan').onclick=e=>{const b=e.target.closest('button');if(!b)return;const d=b.
   else if(d.v){const m=members.find(m=>m.id===d.v);closeP();if(m)enter(m)}save()};
 $('#bM').onclick=()=>mapMode?closeMap():(closeP(),mapP('view'));$('#bB').onclick=()=>panel==='book'?closeP():(closeP(),bookP());$('#bG').onclick=()=>panel==='guest'?closeP():(closeP(),guestP());
 $('#bE').onclick=()=>{$('#emo').hidden=!$('#emo').hidden};EMO.forEach((n,i)=>{const b=document.createElement('button');b.title=n+' ('+(i+1)+')';b.setAttribute('aria-label',n);const c=mk(15,15);c.getContext('2d').drawImage(emoC[i],0,0);b.append(c);b.onclick=e=>{doEmote(i);b.blur()};$('#emo').append(b)});$('#bE').append((()=>{const c=mk(15,15);c.getContext('2d').drawImage(emoC[1],0,0);return c})());
-function nav(){const nn=newNotes()+newGifts().length;$('#bG').hidden=!scene||!!scene.bot;$('#bG').textContent='Guestbook'+(scene===me&&nn?` (${nn})`:'');$('#bC').hidden=!!scene&&scene!==me;$('#bC').textContent=scene===me?'Edit room':'House';$('#bH').textContent=scene?'Leave house':'Go home'}
+function nav(){const nn=newNotes()+newGifts().length;$('#bG').hidden=!scene||!!scene.bot;$('#bG').textContent='Guestbook'+(scene===me&&nn?` (${nn})`:'');$('#bC').hidden=FARM.on||!!scene&&scene!==me;$('#bC').textContent=scene===me?'Edit room':'House';$('#bH').textContent=scene?'Leave house':'Go home';FARM.ui()}
 $('#bA').onclick=()=>panel==='avatar'?closeP():(closeP(),avatarP());$('#bC').onclick=()=>panel==='house'||panel==='room'?closeP():(closeP(),scene===me?roomP():houseP());$('#bP').onclick=()=>panel==='people'?closeP():(closeP(),people());$('#bH').onclick=()=>scene?leave():(closeP(),enter(me));
 $('#mis').onclick=e=>{if(e.target.id==='hh'){post('hunt');return}if(e.target.id==='nw'){if(panel==='news')closeP();else{closeP();newsP()}return}const k=e.target.dataset.go;if(k){closeP();goMission(k)}};
 $('#bS').onclick=e=>{setSound(!snd);e.currentTarget.blur()};setSound(snd,true);
@@ -944,6 +945,7 @@ const tagAt=(x,y)=>tags.find(r=>x>=r.x&&x<=r.x+r.w&&y>=r.y-2&&y<=r.y+r.h+2);
 oc.addEventListener('pointermove',e=>{const tg=tagAt(e.clientX,e.clientY);oc.style.cursor=tg&&(tg.m===me||!tg.m.bot)?'pointer':''});
 oc.addEventListener('pointerdown',e=>{if(typing())document.activeElement.blur();if(busy)return;if(fishing){act();return}
   const tg=edit?null:tagAt(e.clientX,e.clientY);if(tg&&tg.m===me){if(EMB)post('profile',{id:me.id});else dlg('In Sankyo Chat this opens your chat profile.');return}if(tg&&!tg.m.bot){personP(tg.m);return}const x=Math.floor((e.clientX/sc+cx)/T),y=Math.floor((e.clientY/sc+cy)/T);
+  if(FARM.on){FARM.tap((e.clientX/sc+cx)/T,(e.clientY/sc+cy)/T);return}
   if(scene){if(edit){place(x,y);return}if(x<0||y<0||x>=RW)return;if(y>=RH-1&&x===RD[0]){goTo(RD[0],RD[1],leave);return}if(y<RH)goTo(x,y);return}
   if(x<0||y<0||x>=W||y>=H)return;
   const m=members.find(m=>m.at&&!m.at.in&&Math.abs(m.at.x-x)<.8&&(Math.abs(m.at.y-y)<.8||Math.abs(m.at.y-1-y)<.6));if(m){const a=m.at;goTo(Math.round(a.x),Math.round(a.y)+(a.act==='fish'?0:0),()=>{const b=m.at;if(Math.abs(b.x-pl.x)+Math.abs(b.y-pl.y)<=2)greet(m)});return}
@@ -977,6 +979,7 @@ function draw(t){const d=dark(),[px,py]=pos();labels=[];emos=[];petsShown=[];if(
     L.push([(py+1)*T,()=>drawChar(me,px,py,pl.dir,!!pl.nx,null,t)]);L.sort((a,b)=>a[0]-b[0]).forEach(l=>l[1]());
     if(edit&&edit.at){const f=F[edit.k];g.globalAlpha=.7;g.drawImage(f.c,edit.at[0]*T-cx,edit.at[1]*T-f.up-cy);g.globalAlpha=1}
     if(edit){g.fillStyle='rgba(67,80,175,.25)';for(let y=2;y<=RH;y++)g.fillRect(-cx,y*T-cy,RW*T,1);for(let x=0;x<=RW;x++)g.fillRect(x*T-cx,32-cy,1,(RH-2)*T)}overlay(t);return}
+  if(FARM.on){FARM.draw(t,px,py,d);return}
   cx=Math.round(Math.max(0,Math.min(W*T-vw,px*T+8-vw/2)));cy=Math.round(Math.max(0,Math.min(H*T-vh,py*T+8-vh/2)));
   const wx=weather(t),fe=fest(t);g.drawImage(groundC,cx,cy,vw,vh,0,0,vw,vh);const vis=(x,y,w,h)=>x+w>cx&&y+h>cy&&x<cx+vw&&y<cy+vh,q=t/500;
   for(let y=24;y<36;y++)for(let x=8;x<28;x++)if(G[I(x,y)]===2&&vis(x*T,y*T,T,T)&&(x*5+y*3)%4===0){const s=RM?x%4:Math.floor(q+x)%4;R(g,'#a9dcfa',x*T+3+s-cx,y*T+7-cy,6,1);R(g,'#e3f6ff',x*T+4+s-cx,y*T+7-cy,2,1);R(g,'#8fccf5',x*T+7-s-cx,y*T+11-cy,4,1)}
@@ -996,6 +999,7 @@ function draw(t){const d=dark(),[px,py]=pos();labels=[];emos=[];petsShown=[];if(
     if(d>.3)lit.push([p,hh]);labels.push({x:((p.x+3.5)*T-cx)*sc,y:((p.y+7)*T+1-cy)*sc,sign:(w===me?'My house':w.name+"'s house"),hearts:heartsFor(w)})}
   for(const[x,y]of BENCH)im(benchC,x*T-1,y*T-4,(y+1)*T);for(const[x,y]of LAMPS){im(lampC,x*T+1,y*T-22,(y+1)*T);if(xmasOn(t))im(parolC,x*T+1,y*T-39,(y+1)*T+.1);if(fe==='halloween')im(pumpC,x*T+13,y*T+4,(y+1)*T+.2)}im(boardC,BOARD[0]*T-2,BOARD[1]*T-16,(BOARD[1]+1)*T);
   if(xmasOn(t))im(xmasC,FTN[0]*T-8,FTN[1]*T-46,(FTN[1]+2)*T);else im(ftnC,FTN[0]*T-4,FTN[1]*T-12,(FTN[1]+2)*T);
+  im(FARM.gateC,45*T,69*T-46,69*T+2);if(vis(45*T,66*T,4*T,4*T))labels.push({x:(47*T-cx)*sc,y:(69*T-cy)*sc-17,sign:'Farm'});
   if(statueOn)im(statueC,STATUE[0]*T-1,STATUE[1]*T-18,(STATUE[1]+1)*T);
   if(EVENTS.length){L.push([29*T-1,()=>bunting(28,t,wx)],[32*T-1,()=>bunting(31,t,wx)]);if(EVENTS.some(e=>/birthday|bday|kaarawan/i.test(e.title)))L.push([(BOARD[1]+1)*T+.1,()=>balloons(t)]);
     if(vis(BOARD[0]*T-60,BOARD[1]*T-40,160,60)){const e0=EVENTS[0].title;labels.push({x:((BOARD[0]+1)*T-cx)*sc,y:(BOARD[1]*T-12-cy)*sc,sign:'📅 '+(e0.length>26?e0.slice(0,25)+'…':e0)+(EVENTS.length>1?` +${EVENTS.length-1}`:'')})}}
@@ -1038,18 +1042,22 @@ function overlay(t){drawEmos(t);tags=[];o.setTransform(dpr,0,0,dpr,0,0);o.clearR
 let last=performance.now(),lastA='',tick=0;
 function loop(n){requestAnimationFrame(loop);if(n-last<30)return;const dt=Math.min(.1,(n-last)/1000),t=now();last=n;
   if(fishing){if(!fishing.bite&&t>fishing.at){fishing.bite=1;fishing.end=t+1600;SFX.bite()}else if(fishing.bite&&t>fishing.end){fishing=null;SFX.miss();dlg('It got away. Press the button when you see the "!".')}}
-  step(dt);for(const p of parts){p.t-=dt;p.vy+=160*dt;p.x+=p.vx*dt;p.y+=p.vy*dt}parts=parts.filter(p=>p.t>0);
-  if(CONFIG.DEMO)demoTick(t);if(t>tick){tick=t+1000;if(mapMode==='view')drawMap(t);chatter(t);daily();nxt();huntLine();sharePos();rainCare(t);if(saleRaw&&saleLive(saleRaw)!==!!SALE){priceSale();hud()}goalCheck();goalRefresh();const so=statueNow();if(so!==statueOn){statueOn=so;S[I(...STATUE)]=so?1:0}const w=weather(t);$('#clock').innerHTML=`${tName(t)}<small title="${WX[w][2]}">${WX[w][1]} ${WX[w][0]} · ${new Date(t).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}</small>`}
+  step(dt);if(FARM.on)FARM.roam(dt);for(const p of parts){p.t-=dt;p.vy+=160*dt;p.x+=p.vx*dt;p.y+=p.vy*dt}parts=parts.filter(p=>p.t>0);
+  if(CONFIG.DEMO)demoTick(t);if(t>tick){tick=t+1000;if(mapMode==='view')drawMap(t);chatter(t);daily();nxt();huntLine();sharePos();FARM.tick();rainCare(t);if(saleRaw&&saleLive(saleRaw)!==!!SALE){priceSale();hud()}goalCheck();goalRefresh();const so=statueNow();if(so!==statueOn){statueOn=so;S[I(...STATUE)]=so?1:0}const w=weather(t);$('#clock').innerHTML=`${tName(t)}<small title="${WX[w][2]}">${WX[w][1]} ${WX[w][0]} · ${new Date(t).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}</small>`}
   huntCheck();draw(t);const a=busy||edit?null:action(),s=a?a.l:'';if(s!==lastA){lastA=s;const b=$('#act');b.hidden=!s;b.textContent=s}}
+
+/* ===== THE FARM (js/village-farm.js) ===== */
+const FARM=makeFarm();
 
 /* ===== TALKING TO SANKYO CHAT (js/village.js) =====
    Every message is {sv:1, t:<type>, ...}. Only the app window that holds this page is listened to.
    App → village
      init     {me:{id,name}, plot, data, members, mod, gone, hunt, events, rules, loyalty}   data = my saved progress, or null the first time;
               plot null = I have no lot yet: the map opens to choose one
-     members  {list:[{id,name,online,away,status,plot,avatar,house,room,garden,notes,hearts,hide,pet,gifts,wk,won,pos}]}
+     members  {list:[{id,name,online,away,status,plot,avatar,house,room,garden,notes,hearts,hide,pet,gifts,wk,won,fg,fb,pos}]}
               online = in the village right now; away/status = their Sankyo Chat presence; pos {x,y,dir,act,emo} comes
-              from their presence file; gifts/wk/won = gifts they gave, their village goal count, weeks the goal was reached
+              from their presence file; gifts/wk/won = gifts they gave, their village goal count, weeks the goal was reached;
+              fg/fb = crops they gave to the farm's bridge, and whether they have seen it finished
      events   {list:[{title,time,place}]}   today's calendar events I can see
      rules    {rules}           the super admin changed the village rules (prices, missions, goal, timing); also in init
      loyalty  {days}            workdays (Mon–Fri) I have logged in to Sankyo Chat: exclusive pets and roofs; also in init
@@ -1072,10 +1080,10 @@ function loop(n){requestAnimationFrame(loop);if(n-last<30)return;const dt=Math.m
      composer                   Enter was pressed: move to the message box */
 const post=(t,o)=>{if(EMB)parent.postMessage(Object.assign({sv:1,t},o),'*')};
 let GONE=new Set(),MOD=false,HUNT=null,EVENTS=[],started=false,lastPos='',lastNow='',picked='';
-function huntLine(){const e=$('#hh');if(!e)return;if(!HUNT||scene){e.hidden=true;return}e.hidden=false;let s;
+function huntLine(){const e=$('#hh');if(!e)return;if(!HUNT||scene||FARM.on){e.hidden=true;return}e.hidden=false;let s;
   if(HUNT.done)s=HUNT.text.done;else{const[px,py]=pos();let d=Infinity;for(const it of HUNT.items)if(!it.found)d=Math.min(d,Math.hypot(px-it.x,py-it.y));s=d<=HUNT.reveal?HUNT.text.here:d<=HUNT.hot?HUNT.text.hot:d<=HUNT.warm?HUNT.text.warm:HUNT.text.cold}
   e.textContent=s}
-function huntCheck(){if(!HUNT||scene||pl.nx)return;const it=HUNT.items.find(it=>!it.found&&Math.hypot(pl.x-it.x,pl.y-it.y)<=HUNT.pick);const k=it?it.n+':'+pl.x+','+pl.y:'';if(k&&k!==picked)post('huntPick',{x:pl.x,y:pl.y});picked=k}
+function huntCheck(){if(!HUNT||scene||FARM.on||pl.nx)return;const it=HUNT.items.find(it=>!it.found&&Math.hypot(pl.x-it.x,pl.y-it.y)<=HUNT.pick);const k=it?it.n+':'+pl.x+','+pl.y:'';if(k&&k!==picked)post('huntPick',{x:pl.x,y:pl.y});picked=k}
 function drawHunt(px,py){if(!HUNT)return;for(const it of HUNT.items){if(it.found||Math.hypot(px-it.x,py-it.y)>HUNT.reveal)continue;const X=it.x*T+8-cx,Y=it.y*T+13-cy;R(g,'rgba(0,0,0,.18)',X-7,Y,14,2);for(const[a,b,w,h,c]of it.px)R(g,c,X+a,Y+b,w,h);R(g,'#fff',X-8,Y-13,1,3);R(g,'#fff',X-9,Y-12,3,1)}}
 const myPos=()=>window.SankyoVillage.getPos();
 function sharePos(){const p=myPos(),k=JSON.stringify(p),n=JSON.stringify([p.act,p.emo&&p.emo.t]);if(k===lastPos)return;const urgent=n!==lastNow;lastPos=k;lastNow=n;post('pos',{pos:p,now:urgent})}
@@ -1083,7 +1091,7 @@ function start(){if(started)return;started=true;loyGrant(false);badge();solidYar
   if(fresh){avatarP();dlg('Welcome to Sankyo Village! Make your avatar, then close the panel to start.')}else if(me.newsDay!==dayKey()||newGifts().length||loyNew.length)newsP();requestAnimationFrame(loop)}
 const names=a=>Array.isArray(a)?a.slice(0,1000).map(n=>String(n).slice(0,60)):[];
 /* The super admin's village rules (Admin → Village in Sankyo Chat; checked and filled in by js/village.js). */
-function applyRules(r){if(!r||typeof r!=='object')return;const n=(v,d,lo=0)=>Number.isFinite(v)&&v>=lo?v:d;
+function applyRules(r){if(!r||typeof r!=='object')return;FARM.rules(r);const n=(v,d,lo=0)=>Number.isFinite(v)&&v>=lo?v:d;
   CONFIG.GROW_MS=n(r.growMin,20,1)*60e3;CONFIG.BATCH_MS=n(r.litterMin,10,1)*60e3;CONFIG.DAILY_EXTRA=n(r.dailyExtra,40);CONFIG.START_COINS=n(r.startCoins,0);CONFIG.SELL_BACK=Math.min(1,n(r.sellBack,50)/100);BONUS=n(r.bonus,50);
   for(const k in MIS){const m=r.mis&&r.mis[k];if(Array.isArray(m)){MIS[k][1]=n(m[0],MIS[k][1],1);MIS[k][2]=n(m[1],MIS[k][2])}}
   const hsc=n(r.houseScale,100,1)/100,fsc=n(r.furnScale,100,1)/100;for(const k in PART)HP0[k]=Math.round(PART[k].p*CONFIG.PRICE_SCALE*hsc);for(const k in F)if(F[k].bp)F[k].lp=Math.max(1,Math.round(F[k].bp*fsc));
@@ -1091,7 +1099,7 @@ function applyRules(r){if(!r||typeof r!=='object')return;const n=(v,d,lo=0)=>Num
   GOAL_ON=r.goalOn!==false;GOAL_KIND=GOALS[r.goalKind]?r.goalKind:'auto';GOAL_MIN=n(r.goalMin,5,1);GOAL_PAY=n(r.goalPay,100);GOALS.fish[1]=n(r.goalFish,10,1);GOALS.flower[1]=n(r.goalFlower,4,1);GOALS.sweep[1]=n(r.goalSweep,25,1);LOY_AT=[n(r.loy1,30,1),n(r.loy2,60,1),n(r.loy3,90,1)]}
 const evs=a=>(Array.isArray(a)?a:[]).filter(e=>e&&typeof e.title==='string').slice(0,6).map(e=>({title:e.title.slice(0,80),time:/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time)?e.time:'',place:typeof e.place==='string'?e.place.slice(0,60):''}));
 addEventListener('message',e=>{if(!EMB||e.source!==parent)return;const m=e.data;if(!m||m.sv!==1)return;
-  if(m.t==='init'){applyRules(m.rules);me.id=String(m.me.id);me.name=String(m.me.name||'Me');me.plot=m.plot;loadMe(m.data);LOY=loyNum(m.loyalty);GONE=new Set(m.gone||[]);MOD=!!m.mod;HUNT=m.hunt||null;NAMES=names(m.names);EVENTS=evs(m.events);setMembers(m.members||[]);giftPing(true);stop();scene=null;sizeRoom();size();[pl.x,pl.y]=homeSpot();pl.dir=0;day='';litter=[];if(me.plot==null){mapP('choose');return}start();solidYards();daily();hud();nav()}
+  if(m.t==='init'){applyRules(m.rules);me.id=String(m.me.id);me.name=String(m.me.name||'Me');me.plot=m.plot;loadMe(m.data);LOY=loyNum(m.loyalty);GONE=new Set(m.gone||[]);MOD=!!m.mod;HUNT=m.hunt||null;NAMES=names(m.names);EVENTS=evs(m.events);setMembers(m.members||[]);giftPing(true);stop();FARM.off();scene=null;sizeRoom();size();[pl.x,pl.y]=homeSpot();pl.dir=0;day='';litter=[];if(me.plot==null){mapP('choose');return}start();solidYards();daily();hud();nav()}
   else if(m.t==='events'){EVENTS=evs(m.list);hud()}
   else if(m.t==='loyalty'){LOY=loyNum(m);if(started){loyGrant(true);if(panel==='avatar')avatarP();else if(panel==='house')houseP()}}
   else if(m.t==='rules'){applyRules(m.rules);if(started){loyGrant(true);hud();if(panel==='house')houseP();else if(panel==='room')roomP();else if(panel==='avatar')avatarP();else if(panel==='gift')giftP()}}
@@ -1103,6 +1111,6 @@ addEventListener('message',e=>{if(!EMB||e.source!==parent)return;const m=e.data;
   else if(m.t==='claimFail'){if(mapMode==='choose'||mapMode==='move')mapP(mapMode,'Someone chose that lot a moment ago.')}
   else if(m.t==='choose')mapP('choose','Someone chose your lot a moment before you did, so please choose another.')});
 addEventListener('pagehide',()=>{if(saveT){clearTimeout(saveT);saveT=0;post('save',{data:myData()})}});
-window.SankyoVillage={getPos:()=>({...(scene?{x:door(PLOTS[scene.plot])[0],y:door(PLOTS[scene.plot])[1],dir:0,act:'home'}:{x:pl.x,y:pl.y,dir:pl.dir,act:fishing?'fish':null}),emo:me.emo&&now()-me.emo.t<12e3?me.emo:null})};
+window.SankyoVillage={getPos:()=>({...(scene?{x:door(PLOTS[scene.plot])[0],y:door(PLOTS[scene.plot])[1],dir:0,act:'home'}:FARM.on?{x:VM.GATE[0],y:VM.GATE[1]-1,dir:0,act:'farm'}:{x:pl.x,y:pl.y,dir:pl.dir,act:fishing?'fish':null}),emo:me.emo&&now()-me.emo.t<12e3?me.emo:null})};
 if(EMB){$('#bT').hidden=true;$('#say').hidden=true;post('ready')}
 else{let d=null;try{d=JSON.parse(localStorage.getItem(KEY))}catch(e){}me.name='Me';loadMe(d);me.plot=d&&PLOTS[d.plot]?d.plot:null;[pl.x,pl.y]=homeSpot();demo();if(me.plot==null)mapP('choose');else start()}

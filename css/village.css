@@ -49,3 +49,7 @@ button.onsale:not(.it){position:relative;padding-right:46px}button.onsale:not(.i
 #map h2{margin:0 0 6px;font-size:19px;display:flex;justify-content:space-between;align-items:center}#map p{margin:0 0 8px;font-weight:400;min-height:2.8em}
 #mapc{display:block;width:100%;height:auto;image-rendering:pixelated;border:2px solid var(--ink);border-radius:8px;cursor:pointer}
 #mapl{margin-top:8px;align-items:center}#mapl select{flex:1;min-width:0;min-height:36px;border:2px solid var(--ink);border-radius:7px;background:#fff;font:inherit;padding:4px 8px}
+/* the farm (js/village-farm.js) */
+#seeds{display:flex;gap:6px;min-width:0}#seeds button{display:flex;gap:7px;align-items:center;text-align:left;line-height:1.15;padding:3px 10px 3px 6px;min-height:42px}#seeds button.on{background:#fff0c2;color:var(--ink);box-shadow:0 0 0 3px #ffb52e}#seeds canvas{width:27px;height:27px;image-rendering:pixelated}#seeds b{display:block}#seeds small{display:block;font-weight:400;font-size:12px}
+.fl{display:grid;grid-template-columns:36px 1fr auto;gap:11px;align-items:center;border-top:1px solid var(--line);padding:8px 0}.fl canvas{width:36px;height:36px;image-rendering:pixelated}.fl small{font-weight:400}.fl div>small{display:block}.fl .row{flex-wrap:nowrap}
+@media(max-width:640px){#seeds b{display:none}#seeds button{padding:3px 7px}}

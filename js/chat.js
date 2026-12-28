@@ -3210,6 +3210,11 @@
 
   /** Shown once after each update (newest first). Add an entry here whenever APP_VERSION goes up. */
   const NEWS = [
+    { version: '1.23.0', items: [
+      ['office', 'Your own farm: Sankyo Fields', 'Follow the main road in Sankyo Village south to the new gate, or press Farm. Plant and water seeds, then come back tomorrow: plants grow in real days, and rain waters them for you. They never die, so weekends and leave are safe.'],
+      ['status', 'Seasons, animals and cooking', 'The season changes every month and brings its own crops. Collect eggs, milk and wool once a day, cook dishes in the farm kitchen, and sell at the roadside stall for village coins, up to a daily limit.'],
+      ['users', 'Build the bridge together', 'Give crops to the bridge project. Everyone’s crops add up, and the finished bridge leads to a persimmon tree.'],
+    ] },
     { version: '1.22.0', items: [
       ['board', 'Members update the progress', 'If you’re on a project, click its progress bar on the card to set how far along it is. Nothing changed? Save the same value: that counts as a check-in. Everyone on the project sees it right away.'],
       ['clock', 'A reminder after a working day', 'When a project In progress goes a working day without a progress update, its members get a board notification and the card shows an Update tag. Weekends and the holidays the super admin sets don’t count.'],

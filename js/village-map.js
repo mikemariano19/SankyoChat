@@ -34,6 +34,12 @@
   const inLot = (x, y) => PLOTS.some(p => x >= p.x && x <= p.x + 6 && y >= p.y && y <= p.y + 6);
   const base = S.slice(); // before the village page marks yards as solid
   let spots = null;
+  /* The gate to the farm (1.23, js/village-farm.js) at the south end of the main road. Added after `base` on purpose:
+   * the treasure hunt spots stay exactly the same, so PCs still on an older version hide the items in the same places. */
+  const GATE = [46, 68];
+  { const i = TREES.findIndex(t => t[0] === GATE[0] && t[1] === GATE[1]); if (i >= 0) TREES.splice(i, 1); }
+  rect(G, 1, 46, 66, 2, 4); rect(S, 0, 46, 68, 2, 1);
+  const atGate = (x, y) => y === GATE[1] && (x === GATE[0] || x === GATE[0] + 1);
   function huntSpots() {
     if (spots) return spots;
     spots = [];
@@ -67,7 +73,7 @@
     return `among the ${y < 30 ? 'north' : 'south'}-${x < 47 ? 'west' : 'east'} houses`;
   }
 
-  const M = { T, W, H, G, S, I, hs, rng, pick, ROWS, PLOTS, door, plots, rect, BEDS, TREES, BENCH, LAMPS, BOARD, FTN, free, huntSpots, placeName };
+  const M = { T, W, H, G, S, I, hs, rng, pick, ROWS, PLOTS, door, plots, rect, BEDS, TREES, BENCH, LAMPS, BOARD, FTN, free, huntSpots, placeName, GATE, atGate };
   root.SankyoVillageMap = M;
   if (root.SC) root.SC.villageMap = M;
 })(typeof window !== 'undefined' ? window : globalThis);
